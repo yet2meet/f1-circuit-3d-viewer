@@ -126,11 +126,13 @@ export function buildGrandstands(scene, track, specs) {
     };
     const segments = segmentsAt();
     const batches = new Map();
+    const roofBatches = new Map();
+    let targetBatches = batches;
     const seats = [], base = [], rot = [], rowSpans = [];
     const carpetPos = [], carpetCol = [], carpetColor = new THREE.Color(spec.zones?.g?.color ?? spec.color ?? '#8090a0');
     const add = (material, geometry) => {
-      if (!batches.has(material)) batches.set(material, []);
-      batches.get(material).push(geometry.index ? geometry.toNonIndexed() : geometry);
+      if (!targetBatches.has(material)) targetBatches.set(material, []);
+      targetBatches.get(material).push(geometry.index ? geometry.toNonIndexed() : geometry);
     };
     const outAt = curve ? curve.outwardAt : () => outward;
     const toWorld = curve ? curve.at : (u, v, y = 0) => origin.clone().addScaledVector(axis, u).addScaledVector(outward, v).setY(y);
@@ -392,6 +394,7 @@ export function buildGrandstands(scene, track, specs) {
         }
       }
     }
+    targetBatches = roofBatches;
     if (spec.membraneRoof) {
       const bottom = H + 3.7;
       const count = Math.max(1, Math.round(L / 15));
@@ -458,11 +461,20 @@ export function buildGrandstands(scene, track, specs) {
         beam(steel, toWorld(u, postV, roofY(postV) - 1.05), toWorld(u, braceV, roofY(braceV) - 0.16), 0.095);
       }
     }
+    targetBatches = batches;
     for (const [material, geos] of batches) {
       const mesh = new THREE.Mesh(mergeGeometries(geos), material);
       mesh.castShadow = mesh.receiveShadow = true;
       raise(mesh);
       scene.add(mesh);
+    }
+    const roofMeshes = [];
+    for (const [material, geos] of roofBatches) {
+      const mesh = new THREE.Mesh(mergeGeometries(geos), material);
+      mesh.castShadow = mesh.receiveShadow = true;
+      raise(mesh);
+      scene.add(mesh);
+      roofMeshes.push(mesh);
     }
     const carpetGeo = new THREE.BufferGeometry();
     carpetGeo.setAttribute('position', new THREE.Float32BufferAttribute(carpetPos, 3));
@@ -476,7 +488,7 @@ export function buildGrandstands(scene, track, specs) {
     const s = { spec, center, labelPos: center.clone().add(new THREE.Vector3(0, H / 2 + 5, 0)), radius: Math.max(L, D) / 2 + 10, L, D, H, f,
       parts: [{ front: front.clone().setY(baseY + offset(front.x, front.z)), f, L, D, H,
         noLimits: !spec.keepCameraLimits && Boolean(spec.curveOutline || spec.curvePlan), pick: { arc: true } }],
-      seats, base: baseF, rot: rotF, mesh: seatMesh, carpet,
+      seats, base: baseF, rot: rotF, mesh: seatMesh, carpet, roofMeshes,
       blocks,
       pickTouchSeat(ray) {
         let best = -1, bestDistance = Infinity;
@@ -554,8 +566,9 @@ function groupFamilies(scene, stands, hitboxes, seatMat) {
     mesh.frustumCulled = false; scene.add(mesh);
     const H = Math.max(...members.map(s => s.H)), f = members[0].f.clone();
     const sectionBlocks = Object.keys(zones).map(zone => blocks.find(b => b.zone === zone));
+    const roofMeshes = members.flatMap(s => s.roofMeshes ?? []);
     result.push({ spec, center, labelPos: center.clone().setY(Math.max(...members.map(s => s.labelPos.y)) + 1), radius, L: radius * 2, D: Math.max(...members.map(s => s.D)), H, f,
-      parts, blocks, sectionBlocks, seats, base: baseF, rot: rotF, mesh, carpet: new THREE.Object3D(),
+      parts, blocks, sectionBlocks, seats, base: baseF, rot: rotF, mesh, carpet: new THREE.Object3D(), roofMeshes,
       pickTouchSeat(ray) {
         let best = -1, distance = Infinity;
         members.forEach((s, i) => {

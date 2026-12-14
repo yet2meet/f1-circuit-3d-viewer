@@ -342,6 +342,14 @@ export function mountCircuit(entry) {
   let seatCam = null; // { eye, fov }：进入座位视角前的视野角度，退出时恢复
   const ORBIT_DEFAULTS = { minDistance: 0.5, minPolarAngle: 0, maxPolarAngle: controls.maxPolarAngle, enablePan: true, enableZoom: true };
   const SEAT_LOOK = 0.1; // 视线目标点离眼睛的距离（米），只用来确定朝向
+  function syncRoofVisibility() {
+    const hideStand = state.mode === 'seats' && !seatCam ? state.stand : null;
+    for (const s of stands) {
+      if (!s.roofMeshes?.length) continue;
+      const visible = s !== hideStand;
+      for (const m of s.roofMeshes) m.visible = visible;
+    }
+  }
   function enterSeatCam(eye) {
     seatCam = { eye: eye.clone(), fov: camera.fov };
     Object.assign(controls, { minDistance: 0.01, minPolarAngle: 0.05, maxPolarAngle: Math.PI - 0.05, enablePan: false, enableZoom: false });
@@ -349,6 +357,7 @@ export function mountCircuit(entry) {
     controls.touches = { ONE: THREE.TOUCH.ROTATE, TWO: null };
     applyViewOffset();
     document.body.dataset.seatcam = '1';
+    syncRoofVisibility();
   }
   function exitSeatCam() {
     if (!seatCam) return;
@@ -360,6 +369,7 @@ export function mountCircuit(entry) {
     seatCam = null;
     applyViewOffset();
     delete document.body.dataset.seatcam;
+    syncRoofVisibility();
   }
   function setSeatFov(fov) {
     camera.fov = THREE.MathUtils.clamp(fov, 12, 80);
@@ -402,7 +412,8 @@ export function mountCircuit(entry) {
     }
     if (mode === 'seats') {
       const d = THREE.MathUtils.clamp(s.L * 0.16 + 40, 52, 105) * (isMobile() ? 1.35 : 1);
-      return { pos: underRoof(s, s.center.clone().addScaledVector(s.f, d).addScaledVector(up, s.H * 0.5 + 40), target), target };
+      const pos = s.center.clone().addScaledVector(s.f, d).addScaledVector(up, s.H * 0.5 + 40);
+      return { pos: s.roofMeshes?.length ? pos : underRoof(s, pos, target), target };
     }
     const d = (s.L * 0.55 + 120) * mk;
     return { pos: s.center.clone().addScaledVector(s.f, d).addScaledVector(right, d * 0.45).addScaledVector(up, d * (s.spec.roof === 'cantilever' ? 0.5 : 0.72)), target };
@@ -434,7 +445,8 @@ export function mountCircuit(entry) {
     const up = new THREE.Vector3(0, 1, 0);
     const k = isMobile() ? 1.5 : 1;
     const viewStand = b.roofBottom ? { ...s, spec: { ...s.spec, roofBottom: b.roofBottom } } : s;
-    let pos = underRoof(viewStand, b.center.clone().addScaledVector(b.f, 26 * k).addScaledVector(up, 15 * k), b.center);
+    const basePos = b.center.clone().addScaledVector(b.f, 26 * k).addScaledVector(up, 15 * k);
+    let pos = s.roofMeshes?.length ? basePos : underRoof(viewStand, basePos, b.center);
     if (b.maxDist) {
       const flat = pos.clone().sub(b.center).setY(0);
       if (flat.length() > b.maxDist) pos = b.center.clone().add(flat.setLength(b.maxDist)).setY(pos.y);
@@ -602,6 +614,7 @@ export function mountCircuit(entry) {
         : (isMobile()
           ? tr('单指平移 · 双指缩放旋转', 'Drag to pan · pinch to zoom')
           : tr('拖动平移 · 右键旋转 · 滚轮缩放', 'Drag to pan · right-drag to orbit · scroll to zoom'));
+    syncRoofVisibility();
   }
 
   // ───────────────────────── 交互流程 ─────────────────────────
@@ -713,7 +726,7 @@ export function mountCircuit(entry) {
     pointerButtons = e.buttons || 0;
     pickDirty = true;
     lastInteraction = performance.now();
-    if (!down || down.b !== 0 || Math.hypot(e.clientX - down.x, e.clientY - down.y) > 5) return;
+    if (!down || down.b !== 0 || Math.hypot(e.clientX - down.x, e.clientY - down.y) > 8) return;
     pick(e.clientX, e.clientY, e.pointerType);
     if (state.mode === 'seats' && state.hoverSeat >= 0) {
       const now = performance.now();

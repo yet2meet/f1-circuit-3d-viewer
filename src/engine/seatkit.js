@@ -34,8 +34,11 @@ const seatBounds = new THREE.Sphere();
 const seatTransform = new THREE.Matrix4();
 const seatSurface = new THREE.Mesh();
 const seatIntersections = [];
+const _nearSeatPos = new THREE.Vector3();
+const _nearSeatDelta = new THREE.Vector3();
+const SEAT_CHUNK = 128;
 
-export function pickSeatMesh(mesh, base, ray) {
+function seatMetrics(mesh) {
   if (!mesh.geometry.boundingBox) mesh.geometry.computeBoundingBox();
   const { min, max } = mesh.geometry.boundingBox;
   // 包围球同时覆盖普通座椅和抬高、放大后的标记座椅。
@@ -44,7 +47,31 @@ export function pickSeatMesh(mesh, base, ray) {
   const halfX = Math.max(-min.x, max.x) * MARKED_SEAT_SCALE;
   const halfZ = Math.max(-min.z, max.z) * MARKED_SEAT_SCALE;
   const centerY = (minY + maxY) / 2;
-  seatBounds.radius = Math.hypot(halfX, (maxY - minY) / 2, halfZ);
+  const radius = Math.hypot(halfX, (maxY - minY) / 2, halfZ);
+  return { seatCenterY: (min.y + max.y) / 2, centerY, radius };
+}
+
+function seatChunks(mesh, base, centerY, radius) {
+  const cached = mesh.userData._seatChunks;
+  if (cached && cached.count === mesh.count && cached.radius >= radius) return cached.list;
+  const list = [];
+  for (let start = 0; start < mesh.count; start += SEAT_CHUNK) {
+    const end = Math.min(mesh.count, start + SEAT_CHUNK);
+    const box = new THREE.Box3();
+    for (let i = start; i < end; i++) {
+      seatBounds.center.set(base[i * 3], base[i * 3 + 1] + centerY, base[i * 3 + 2]);
+      box.expandByPoint(seatBounds.center);
+    }
+    box.expandByScalar(radius);
+    list.push({ start, end, box });
+  }
+  mesh.userData._seatChunks = { count: mesh.count, radius, list };
+  return list;
+}
+
+export function pickSeatMesh(mesh, base, ray) {
+  const { centerY, radius } = seatMetrics(mesh);
+  seatBounds.radius = radius;
 
   mesh.updateWorldMatrix(true, false);
   localSeatRay.copy(ray).applyMatrix4(seatTransform.copy(mesh.matrixWorld).invert());
@@ -54,23 +81,48 @@ export function pickSeatMesh(mesh, base, ray) {
   seatSurface.material = mesh.material;
 
   let best = -1;
-  for (let i = 0; i < mesh.count; i++) {
-    seatBounds.center.set(base[i * 3], base[i * 3 + 1] + centerY, base[i * 3 + 2]);
-    if (!localSeatRay.intersectsSphere(seatBounds)) continue;
-    mesh.getMatrixAt(i, seatTransform);
-    seatSurface.matrixWorld.multiplyMatrices(mesh.matrixWorld, seatTransform);
-    seatSurface.raycast(seatRaycaster, seatIntersections);
-    for (const hit of seatIntersections) {
-      if (hit.distance >= seatRaycaster.far) continue;
-      seatRaycaster.far = hit.distance;
-      best = i;
+  for (const chunk of seatChunks(mesh, base, centerY, radius)) {
+    if (!localSeatRay.intersectsBox(chunk.box)) continue;
+    for (let i = chunk.start; i < chunk.end; i++) {
+      seatBounds.center.set(base[i * 3], base[i * 3 + 1] + centerY, base[i * 3 + 2]);
+      if (!localSeatRay.intersectsSphere(seatBounds)) continue;
+      mesh.getMatrixAt(i, seatTransform);
+      seatSurface.matrixWorld.multiplyMatrices(mesh.matrixWorld, seatTransform);
+      seatSurface.raycast(seatRaycaster, seatIntersections);
+      for (const hit of seatIntersections) {
+        if (hit.distance >= seatRaycaster.far) continue;
+        seatRaycaster.far = hit.distance;
+        best = i;
+      }
+      seatIntersections.length = 0;
     }
-    seatIntersections.length = 0;
+  }
+  return best;
+}
+
+function pickNearestSeat(mesh, base, ray, maxDist = 0.38) {
+  const { seatCenterY, centerY, radius } = seatMetrics(mesh);
+  const maxDistSq = maxDist * maxDist;
+  mesh.updateWorldMatrix(true, false);
+  localSeatRay.copy(ray).applyMatrix4(seatTransform.copy(mesh.matrixWorld).invert());
+  let best = -1, bestScore = Infinity;
+  for (const chunk of seatChunks(mesh, base, centerY, Math.max(radius, maxDist + Math.abs(seatCenterY - centerY)))) {
+    if (!localSeatRay.intersectsBox(chunk.box)) continue;
+    for (let i = chunk.start; i < chunk.end; i++) {
+      _nearSeatPos.set(base[i * 3], base[i * 3 + 1] + seatCenterY, base[i * 3 + 2]);
+      const t = _nearSeatDelta.subVectors(_nearSeatPos, localSeatRay.origin).dot(localSeatRay.direction);
+      if (t <= 0) continue;
+      const d2 = localSeatRay.distanceSqToPoint(_nearSeatPos);
+      if (d2 > maxDistSq) continue;
+      const score = t + Math.sqrt(d2) * 3;
+      if (score < bestScore) { bestScore = score; best = i; }
+    }
   }
   return best;
 }
 
 export function pickSeat(stand, ray, pointerType) {
   if (pointerType === 'touch') return stand.pickTouchSeat(ray);
-  return pickSeatMesh(stand.mesh, stand.base, ray);
+  const exact = pickSeatMesh(stand.mesh, stand.base, ray);
+  return exact >= 0 ? exact : pickNearestSeat(stand.mesh, stand.base, ray);
 }

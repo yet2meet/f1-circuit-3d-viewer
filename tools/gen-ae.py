@@ -114,17 +114,17 @@ def generate():
         rear.append([round(x - depth * (b[1] - a[1]) / chord, 2),
                      round(n + depth * (b[0] - a[0]) / chord, 2)])
     layout = [
-        stand('M', points(188731381)[:-1], [265, 310], maxRows=18, seatingEye=[258, 8.1, -290]),
+        stand('M', points(188731381)[:-1], [265, 310], maxRows=18, seatingEye=[258, 26, -290]),
         stand('N', front + rear[::-1], [231, 1230], depth=depth, arc=list(range(len(front))), maxRows=20,
-              seatingEye=[233, 9.2, -1310]),
+              seatingEye=[233, 28, -1310]),
         stand('W6', rectangle([-139, 308], [-197, 121], 18.7), [-124, 244], family='W', section='6', maxRows=17),
         stand('W7', rectangle([-184, 98], [-102, 59], 15.3), [-92, 139], family='W', section='7', maxRows=15),
-        stand('S', points(133907081)[:-1], [531, -424], maxRows=17, seatingEye=[535, 8.1, 421]),
-        stand('MAR', points(133907079)[:-1], [148, -201], maxRows=18, seatingEye=[165, 8.1, 192]),
+        stand('S', points(133907081)[:-1], [531, -424], maxRows=17, seatingEye=[535, 26, 421]),
+        stand('MAR', points(133907079)[:-1], [148, -201], maxRows=18, seatingEye=[165, 26, 192]),
         stand('NS', rectangle([76, 958], [145, 1155], -16.15), [136, 1020], maxRows=17,
-              seatingEye=[150, 8.1, -1041]),
+              seatingEye=[150, 26, -1041]),
         stand('WS', rectangle([-148, 326], [-105, 460], -17), [-106, 369], maxRows=17,
-              seatingEye=[-89, 8.1, -379]),
+              seatingEye=[-89, 26, -379]),
     ]
     # Media-kit locations and schematic extents for grass and hospitality terraces.
     venues = [
