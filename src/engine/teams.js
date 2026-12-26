@@ -34,7 +34,7 @@ export const TEAMS = [
     pace: 1.020,
     sponsors: { sidepod: 'ORACLE', wing: 'HONDA', nose: 'BYBIT' },
     drivers: [
-      { num: 1, code: 'VER', helmet: ['#f4f4f4', '#e10600', '#ffcc00'] },
+      { num: 3, code: 'VER', helmet: ['#f4f4f4', '#e10600', '#ffcc00'] },
       { num: 6, code: 'HAD', helmet: ['#1b2a4a', '#e10600', '#ffffff'] },
     ],
   },
@@ -54,7 +54,7 @@ export const TEAMS = [
     pace: 1.000,
     sponsors: { sidepod: 'VISA', wing: 'CASH APP', nose: 'HUGO' },
     drivers: [
-      { num: 22, code: 'TSU', helmet: ['#f4f5f7', '#e10600', '#d85c27'] },
+      { num: 41, code: 'LIN', helmet: ['#f4f5f7', '#e10600', '#d85c27'] },
       { num: 30, code: 'LAW', helmet: ['#1b1b1f', '#ff2f92', '#6692ff'] },
     ],
   },
@@ -65,7 +65,7 @@ export const TEAMS = [
     sponsors: { sidepod: 'BWT', wing: 'ENI', nose: 'CASTROL' },
     drivers: [
       { num: 10, code: 'GAS', helmet: ['#0f3a8a', '#ff87bc', '#ffffff'] },
-      { num: 7, code: 'DOO', helmet: ['#ff87bc', '#0f3a8a', '#24d2ff'] },
+      { num: 43, code: 'COL', helmet: ['#ff87bc', '#0f3a8a', '#24d2ff'] },
     ],
   },
   {
@@ -74,7 +74,7 @@ export const TEAMS = [
     pace: 0.988,
     sponsors: { sidepod: 'MONEYGRAM', wing: 'TGR', nose: 'CHIPOTLE' },
     drivers: [
-      { num: 31, code: 'OCO', helmet: ['#e10600', '#1b1b1f', '#ffffff'] },
+      { num: 50, code: 'CAM', helmet: ['#e10600', '#1b1b1f', '#ffffff'] },
       { num: 87, code: 'BEA', helmet: ['#1b1b1f', '#1c69d4', '#e10600'] },
     ],
   },

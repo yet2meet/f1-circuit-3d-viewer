@@ -79,7 +79,7 @@ export function screenAtlas(teams, trackPts, trackLabel = { name: 'SHANGHAI', km
     cell(1, 'LIVE TIMING · PRACTICE 2', '38:12', () => {
       [['POS', 10, 'left'], ['DRIVER', 56, 'left'], ['TYRE', 152, 'center'], ['BEST LAP', 250, 'right'], ['GAP', 322, 'right'], ['S1', 356, 'center'], ['S2', 400, 'center'], ['S3', 444, 'center'], ['PIT', 500, 'right']]
         .forEach(([s, x, al]) => txt(s, x, 37, 9, DIM, al, 700));
-      const codes = ['NOR', 'RUS', 'VER', 'LEC', 'SAI', 'LAW', 'ALO', 'OCO', 'HUL', 'GAS', 'BOT'];
+      const codes = ['NOR', 'RUS', 'VER', 'LEC', 'SAI', 'LAW', 'ALO', 'CAM', 'HUL', 'GAS', 'BOT'];
       const comp = [['S', '#e8002d'], ['M', '#ffd400'], ['H', '#f2f2f2']];
       for (let r = 0; r < 11; r++) {
         const y = 46 + r * 24.6;

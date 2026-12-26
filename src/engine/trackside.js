@@ -103,7 +103,7 @@ function timingTowerTexture(circuitId) {
     ['6', 'PIA', '#ff8000', '+2.6'],
     ['7', 'ANT', '#27f4d2', '+3.4'],
     ['8', 'ALO', '#229971', '+4.2'],
-    ['9', 'TSU', '#6692ff', '+5.1'],
+    ['9', 'LIN', '#6692ff', '+5.1'],
     ['10', 'ALB', '#64c4ff', '+5.8'],
   ];
   return canvasTex(256, 768, (c, w, h) => {
