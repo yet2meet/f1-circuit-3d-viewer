@@ -543,6 +543,11 @@ function buildBuildings(scene, map, track, pitAt, raceAt) {
       continue;
     }
 
+    // Keep official spectator entrance gate portals free of building clipping
+    if (ACTIVE_GATES.some(g => Math.hypot(g.p[0] - cx, g.p[1] - cn) < 11.5 || b.p.some(([x, n]) => Math.hypot(g.p[0] - x, g.p[1] - n) < 8.5))) {
+      continue;
+    }
+
     if (b.id === 45381088 || b.id === 154181818) {
       const isMainStand = b.id === 45381088;
       buildLakesideGrandstand(b, [-233.0, 1038.7], MAT, root, isMainStand);

@@ -14,6 +14,7 @@ import { f1CarGeometry } from '../engine/f1car.js';
 import { V, rng, std, floodlit, lampMat, canvasTex, nightEmissives } from '../engine/util.js';
 import { crewGeo, tyreGeo, blanketGeo, tyreTex, blanketTex, hoseGeo, jackGeo, blobTex, garageFloorTex, garageCeilTex, garageWallTex } from './garagekit.js';
 import { screenAtlas, screenGeo } from './pitscreens.js';
+import { createPitFasciaTexture } from '../engine/sponsors.js';
 
 /** 单色标志在深色底上绘成白色剪影（真实车库在深色背景上也多用单色白标），浅色底保留原色；
  *  manifest.json 的 fullColor 列表中的彩色标志（迈凯伦、红牛、法拉利）始终保留原色：
@@ -166,21 +167,34 @@ export function buildPitBuilding(scene, brand = null, cfg) {
   add(box(L, 5.6, 0.25), concrete, 0, 2.8, GD + 0.12);              // 车库背墙（结构）
   for (const sx of [-1, 1]) add(box(0.5, 12.2, D), concrete, sx * (L / 2 - 0.25), 6.1, D / 2); // 两端山墙
   add(box(L - 6, 4.0, 0.1), glass, 0, 9.0, D + 0.02, false);        // 背立面（面向围场）的长玻璃立面
-  // 车库层上方的广告带（黑白相间）
-  const bandTex = canvasTex(1024, 64, (c, w, h) => {
-    const items = cfg.band ?? ['FORMULA 1', '中国大奖赛', 'CHINESE GRAND PRIX', '上海国际赛车场', 'SHANGHAI 2026', 'FORMULA 1'];
-    const pw = w / items.length;
-    items.forEach((s, i) => {
-      c.fillStyle = i % 2 ? '#ffffff' : '#111114'; c.fillRect(i * pw, 0, pw, h);
-      c.fillStyle = i % 2 ? '#111114' : '#ffffff'; c.font = '800 30px "Helvetica Neue", Arial, "PingFang SC", sans-serif';
-      c.textAlign = 'center'; c.textBaseline = 'middle'; c.fillText(s, i * pw + pw / 2, h / 2 + 1, pw - 16);
-    });
-  }, [L / 60, 1]);
-  const bandMat = floodlit(new THREE.MeshStandardMaterial({ map: bandTex, roughness: 0.5 }), 0.8);
+  // 车库层上方的广告带（F1 官方赛事与赞助商横幅，2048×128 = 16:1 严格等比）
+  const bandTex = createPitFasciaTexture(cfg.circuitId || 'sh');
+  if (bandTex?.repeat) {
+    bandTex.wrapS = THREE.RepeatWrapping;
+    bandTex.repeat.set(Math.max(1, L / 16), 1);
+  }
+  const bandMat = floodlit(new THREE.MeshStandardMaterial({ map: bandTex, roughness: 0.45 }), 0.8);
   const band = new THREE.Mesh(box(L, 1.0, 0.25), [concrete, concrete, concrete, concrete, concrete, bandMat]);
   band.position.set(0, 6.35, -0.15); G.add(band);
-  // 二层：围场俱乐部，整面玻璃（略退后）+ 横梃
-  add(box(L - 1, 4.4, 0.1), glass, 0, 9.05, 0.5, false);
+  // 二层：围场俱乐部，整面半透反射玻璃 + 室内暖光吊顶灯舱 + 横梃
+  const paddockGlass = new THREE.MeshStandardMaterial({
+    color: '#6e8ea8', roughness: 0.06, metalness: 0.78, envMapIntensity: 1.5,
+    transparent: true, opacity: 0.56, emissive: '#ffd59a', emissiveIntensity: 0,
+  });
+  nightEmissives.push({ m: paddockGlass, max: 0.28 });
+  const clubWall = new THREE.Mesh(box(L - 4, 4.2, 0.2), std('#2c2824', { roughness: 0.8 }, 0.3));
+  clubWall.position.set(0, 8.9, 6.2); G.add(clubWall);
+  const clubCeilMat = new THREE.MeshStandardMaterial({
+    color: '#fff1d6', emissive: '#ffd08e', emissiveIntensity: 0.45, roughness: 0.5,
+  });
+  nightEmissives.push({ m: clubCeilMat, max: 1.45 });
+  const clubBay = batch(box(3.8, 0.14, 3.6), clubCeilMat, G);
+  for (let x = -L / 2 + 6; x < L / 2 - 4; x += 6.2) clubBay.add(x, 10.95, 3.1);
+  G.add(clubBay.build(false));
+  const clubLounge = batch(box(2.2, 0.7, 1.1), std('#d8cfc2', { roughness: 0.75 }, 0.25), G);
+  for (let x = -L / 2 + 7; x < L / 2 - 5; x += 9.5) clubLounge.add(x, 6.75, 2.8);
+  G.add(clubLounge.build(false));
+  add(box(L - 1, 4.4, 0.1), paddockGlass, 0, 9.05, 0.5, false);
   add(box(L - 1, 0.1, 0.16), steel, 0, 9.4, 0.42, false);
   // 深灰檐口带 + 屋面（小挑檐）+ 屋顶平台玻璃栏板
   const canopyMat = std('#4a4f57', { roughness: 0.5, metalness: 0.4 }, 0.12);
@@ -189,6 +203,20 @@ export function buildPitBuilding(scene, brand = null, cfg) {
   add(box(L, 0.1, 0.06), lampMat('#ffffff', '#e8f2ff', 2.5), 0, 11.0, -1.22, false);
   const roofRail = new THREE.Mesh(new THREE.PlaneGeometry(L, 1.1), glassRail);
   roofRail.position.set(0, 12.75, -0.8); G.add(roofRail);
+  // 屋顶平台遮阳伞与休憩座
+  const umbPole = batch(new THREE.CylinderGeometry(0.05, 0.06, 2.5, 6), steel, G);
+  const umbCanopy = batch(new THREE.ConeGeometry(1.9, 0.65, 8), floodlit(new THREE.MeshStandardMaterial({ roughness: 0.75 }), 0.4), G);
+  const loungeSeat = batch(box(1.6, 0.52, 0.9), std('#ece8df', { roughness: 0.8 }, 0.35), G);
+  const loungeTbl = batch(new THREE.CylinderGeometry(0.55, 0.55, 0.75, 10), std('#363b42', { roughness: 0.45, metalness: 0.35 }, 0.25), G);
+  for (let x = -L / 2 + 12; x < L / 2 - 10; x += 14) {
+    const uz = 2.6 + (rand() - 0.5) * 1.4;
+    umbPole.add(x, 13.4, uz);
+    umbCanopy.add(x, 14.75, uz, 1, 1, 1, 0, rand() < 0.28 ? '#c8102e' : '#f4f2ec');
+    loungeTbl.add(x, 12.52, uz);
+    loungeSeat.add(x - 1.25, 12.41, uz, 1, 1, 1, 0.25);
+    loungeSeat.add(x + 1.25, 12.41, uz, 1, 1, 1, -0.25);
+  }
+  for (const b of [umbPole, umbCanopy, loungeSeat, loungeTbl]) G.add(b.build(false));
   // 二层两块大屏（实拍照片中可见）
   const tvTex = canvasTex(256, 144, (c, w, h) => {
     const g = c.createLinearGradient(0, 0, w, h); g.addColorStop(0, '#0d1b2e'); g.addColorStop(1, '#22344f');
@@ -452,15 +480,87 @@ export function buildPitBuilding(scene, brand = null, cfg) {
     pitItems[0].castShadow = pitItems[1].castShadow = false;
   }
 
-  // ── 领奖台：二层立面外侧的悬挑平台 ──
+  // ── 领奖台：二层立面外侧的悬挑平台（红白格背景墙 + 1/2/3 金银铜领奖台 + 香槟瓶 + 奖杯台 + 顶置射灯） ──
   const podium = new THREE.Group();
   podium.position.set(40, 0, 0);
-  const red = std('#c8102e', { roughness: 0.5 }, 0.6);
+  const podBgTex = canvasTex(1024, 256, (c, w, h) => {
+    const g = c.createLinearGradient(0, 0, w, h);
+    g.addColorStop(0, '#a60b24'); g.addColorStop(0.5, '#d4122e'); g.addColorStop(1, '#8c091e');
+    c.fillStyle = g; c.fillRect(0, 0, w, h);
+    // 两侧黑白方格旗装饰带
+    const sq = 22;
+    for (const sideX of [0, w - sq * 4]) {
+      for (let rx = 0; rx < 4; rx++) {
+        for (let ry = 0; ry < Math.ceil(h / sq); ry++) {
+          c.fillStyle = (rx + ry) % 2 ? '#111114' : '#f7f7f7';
+          c.fillRect(sideX + rx * sq, ry * sq, sq, sq);
+        }
+      }
+    }
+    // 顶部与底部金边
+    c.fillStyle = '#15151a'; c.fillRect(0, 0, w, 26); c.fillRect(0, h - 22, w, 22);
+    c.fillStyle = '#e6b422'; c.fillRect(0, 26, w, 4); c.fillRect(0, h - 26, w, 4);
+    c.fillStyle = 'rgba(255,255,255,0.95)';
+    c.font = '800 54px "Helvetica Neue", Arial, sans-serif';
+    c.textAlign = 'center'; c.textBaseline = 'middle';
+    c.fillText('FORMULA 1 · PODIUM', w / 2, h * 0.42);
+    c.fillStyle = 'rgba(255,220,160,0.92)';
+    c.font = '700 28px "Helvetica Neue", Arial, sans-serif';
+    c.fillText('CHAMPIONSHIP CELEBRATION', w / 2, h * 0.72);
+  });
+  const podBgMat = floodlit(new THREE.MeshStandardMaterial({ map: podBgTex, roughness: 0.42, metalness: 0.15 }), 0.75);
   const plat = new THREE.Mesh(box(24, 0.5, 6), white); plat.position.set(0, 7.2, -3.2); plat.castShadow = true;
-  const back = new THREE.Mesh(box(24, 2.6, 0.3), red); back.position.set(0, 8.8, -0.35);
+  const back = new THREE.Mesh(box(24, 3.0, 0.3), [darkMetal, darkMetal, darkMetal, darkMetal, darkMetal, podBgMat]);
+  back.position.set(0, 8.95, -0.35);
   const prail = new THREE.Mesh(new THREE.PlaneGeometry(24, 1.0), glassRail); prail.position.set(0, 7.95, -6.2);
   podium.add(plat, back, prail);
-  [[0, 1.0], [-2.8, 0.7], [2.8, 0.45]].forEach(([x, h]) => { const b = new THREE.Mesh(box(2.4, h, 1.8), white); b.position.set(x, 7.45 + h / 2, -3.6); podium.add(b); });
+
+  // 顶部灯架与三盏领奖台射灯
+  const podCanopy = new THREE.Mesh(box(14, 0.28, 3.8), darkMetal); podCanopy.position.set(0, 10.65, -2.2); podium.add(podCanopy);
+  const spotLampMat = lampMat('#ffffff', '#fff6dc', 4.5);
+  for (const sx of [-3.2, 0, 3.2]) {
+    const can = new THREE.Mesh(new THREE.CylinderGeometry(0.16, 0.24, 0.32, 10), darkMetal);
+    can.position.set(sx, 10.38, -3.2); can.rotation.x = 0.22; podium.add(can);
+    const lens = new THREE.Mesh(new THREE.CircleGeometry(0.19, 10), spotLampMat);
+    lens.position.set(sx, 10.22, -3.16); lens.rotation.x = Math.PI / 2 + 0.22; podium.add(lens);
+  }
+
+  // 1 / 2 / 3 台阶（金 / 银 / 铜饰边 + 数字标识）
+  const stepNumTex = (num, accent) => canvasTex(128, 96, (c, w, h) => {
+    c.fillStyle = '#f4f5f7'; c.fillRect(0, 0, w, h);
+    c.fillStyle = accent; c.fillRect(0, 0, w, 12); c.fillRect(0, h - 8, w, 8);
+    c.fillStyle = '#181a1f'; c.font = '900 56px "Helvetica Neue", Arial, sans-serif';
+    c.textAlign = 'center'; c.textBaseline = 'middle'; c.fillText(num, w / 2, h / 2 + 2);
+  });
+  const bottleMat = std('#1d4b2d', { roughness: 0.22, metalness: 0.2 }, 0.3);
+  const foilMat = std('#e6b422', { roughness: 0.25, metalness: 0.85 }, 0.3);
+  const steps = [
+    [0, 1.05, '1', '#e6b422'],
+    [-2.8, 0.74, '2', '#c8cdd4'],
+    [2.8, 0.48, '3', '#c87d46'],
+  ];
+  steps.forEach(([sx, h, label, accent]) => {
+    const faceMat = floodlit(new THREE.MeshStandardMaterial({ map: stepNumTex(label, accent), roughness: 0.4 }), 0.6);
+    const step = new THREE.Mesh(box(2.4, h, 1.8), [white, white, white, white, white, faceMat]);
+    step.position.set(sx, 7.45 + h / 2, -3.6); step.castShadow = true; podium.add(step);
+    const trim = new THREE.Mesh(box(2.46, 0.08, 1.86), std(accent, { roughness: 0.3, metalness: 0.75 }, 0.35));
+    trim.position.set(sx, 7.45 + h + 0.02, -3.6); podium.add(trim);
+    // 香槟瓶
+    const bBody = new THREE.Mesh(new THREE.CylinderGeometry(0.08, 0.09, 0.34, 8), bottleMat);
+    bBody.position.set(sx + 0.65, 7.45 + h + 0.21, -3.25); podium.add(bBody);
+    const bNeck = new THREE.Mesh(new THREE.CylinderGeometry(0.032, 0.06, 0.18, 8), foilMat);
+    bNeck.position.set(sx + 0.65, 7.45 + h + 0.45, -3.25); podium.add(bNeck);
+  });
+
+  // 奖杯展示台与冠军奖杯
+  const tStand = new THREE.Mesh(new THREE.CylinderGeometry(0.45, 0.52, 1.05, 16), darkMetal);
+  tStand.position.set(6.2, 7.98, -3.6); podium.add(tStand);
+  const tBase = new THREE.Mesh(new THREE.CylinderGeometry(0.22, 0.28, 0.14, 12), foilMat);
+  tBase.position.set(6.2, 8.57, -3.6); podium.add(tBase);
+  const tStem = new THREE.Mesh(new THREE.CylinderGeometry(0.05, 0.09, 0.36, 10), foilMat);
+  tStem.position.set(6.2, 8.8, -3.6); podium.add(tStem);
+  const tCup = new THREE.Mesh(new THREE.CylinderGeometry(0.24, 0.1, 0.38, 14), foilMat);
+  tCup.position.set(6.2, 9.14, -3.6); podium.add(tCup);
   if (cfg.podium !== false) G.add(podium);
 
   scene.add(G);

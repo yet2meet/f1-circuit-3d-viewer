@@ -7,7 +7,7 @@ import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { STANDS, TURNS, TRACK_POINTS } from './data.js';
 import { OSM_STANDS } from './osm-data.js';
-import { V, rng, std, floodlit, lampMat, extrudeProfile } from '../../engine/util.js';
+import { V, rng, std, floodlit, lampMat, extrudeProfile, canvasTex } from '../../engine/util.js';
 import { createGrassBankMaterial } from '../../engine/textures.js';
 import { VOM_W, vomRows, addVomitory, buildVomitoryMeshes } from '../../kits/stand-entrance.js';
 
@@ -256,6 +256,10 @@ function buildArcPart(spec, arc, ctx) {
     }
   });
   rails(D - 0.3, H + 2.4); // 后排栏杆
+  // Night-illuminated under-roof light strips along H/K arc canopies
+  if (spec.roofBottom && !spec.realMain) {
+    g.add(sweep([[0.8, spec.roofBottom - 0.25], [1.1, spec.roofBottom - 0.25]], ctx.arcMats.led, false));
+  }
   // 拾取用碰撞盒（沿弧每约 12 m 一个）
   const nH = Math.max(1, Math.round(Ltot / 12));
   for (let k = 0; k < nH; k++) {
@@ -554,8 +558,11 @@ function buildMainRoofUnderside(G, L, D, roofBottom, mats, ctx) {
   }
   red.count = nr; yel.count = ny;
   ctx.extra.push(red, yel);
-  // 顶棚前沿下方的照明灯具
+  // 顶棚前沿下方的照明灯具与连续灯带
   for (let x = -L / 2 + 5; x < L / 2; x += 10) ctx.rails.seg(G, [x - 0.6, roofBottom - 0.35, 3], [x + 0.6, roofBottom - 0.35, 3], 0.2);
+  const frontStrip = new THREE.Mesh(new THREE.BoxGeometry(L * 0.98, 0.22, 0.35), mats.led);
+  frontStrip.position.set(0, roofBottom - 0.24, 3.0);
+  G.add(frontStrip);
 }
 
 /** 圆柱/细杆批量实例化：rails.seg(G, a, b, r) 在组 G 的局部坐标中画一段 */
@@ -806,6 +813,66 @@ function addGrassFans(g, part, spec) {
     });
     g.add(shirt, rest);
   }
+
+  // Enhance grass-bank fan areas (F/J/C hills) with picnic blankets, colorful umbrellas, and extra flags.
+  const blanketMats = floodlit(new THREE.MeshStandardMaterial({ roughness: 0.9 }), 0.28);
+  const umbColors = ['#e10600', '#ff8000', '#1e5bc6', '#f5c518', '#00d2be', '#ffffff', '#006f62', '#ff87bc'];
+  const blanketColors = ['#d94136', '#2a72b5', '#e8c13d', '#3e9c63', '#f28c28', '#d9d4c7'];
+  const blanketSpots = [];
+  const umbrellaSpots = [];
+  const flagSpots = [];
+  for (let i = 0; i < spots.length; i++) {
+    const [x, n] = spots[i];
+    if (rand() < 0.36) blanketSpots.push([x, n]);
+    if (rand() < 0.22) umbrellaSpots.push([x, n]);
+    if (rand() < 0.14) flagSpots.push([x, n]);
+  }
+  if (blanketSpots.length) {
+    const bGeo = new THREE.BoxGeometry(1.9, 0.03, 1.35);
+    const bMesh = new THREE.InstancedMesh(bGeo, blanketMats, blanketSpots.length);
+    blanketSpots.forEach(([x, n], i) => {
+      q4.setFromAxisAngle(UP, Math.atan2(fx, -fn) + (rand() - 0.5) * 0.6);
+      m4.compose(v3.set(x, 1.52, -n), q4, s3.set(0.9 + rand() * 0.3, 1, 0.9 + rand() * 0.3));
+      bMesh.setMatrixAt(i, m4);
+      bMesh.setColorAt(i, c.set(blanketColors[Math.floor(rand() * blanketColors.length)]));
+    });
+    bMesh.receiveShadow = true;
+    g.add(bMesh);
+  }
+  if (umbrellaSpots.length) {
+    const uPoleGeo = new THREE.CylinderGeometry(0.025, 0.028, 2.0, 5).translate(0, 1.0, 0);
+    const uTopGeo = new THREE.ConeGeometry(1.05, 0.42, 8).translate(0, 2.02, 0);
+    const uPoleMat = std('#8c949c', { roughness: 0.45, metalness: 0.6 }, 0.2);
+    const uTopMat = floodlit(new THREE.MeshStandardMaterial({ roughness: 0.65, side: THREE.DoubleSide }), 0.38);
+    const uPole = new THREE.InstancedMesh(uPoleGeo, uPoleMat, umbrellaSpots.length);
+    const uTop = new THREE.InstancedMesh(uTopGeo, uTopMat, umbrellaSpots.length);
+    umbrellaSpots.forEach(([x, n], i) => {
+      q4.setFromAxisAngle(UP, rand() * Math.PI * 2);
+      const sc = 0.85 + rand() * 0.35;
+      m4.compose(v3.set(x + 0.35, 1.5, -n + 0.2), q4, s3.set(sc, sc, sc));
+      uPole.setMatrixAt(i, m4);
+      uTop.setMatrixAt(i, m4);
+      uTop.setColorAt(i, c.set(umbColors[Math.floor(rand() * umbColors.length)]));
+    });
+    uTop.castShadow = true;
+    g.add(uPole, uTop);
+  }
+  if (flagSpots.length) {
+    const fPoleGeo = new THREE.CylinderGeometry(0.02, 0.025, 2.8, 5).translate(0, 1.4, 0);
+    const fClothGeo = new THREE.PlaneGeometry(0.75, 0.48).translate(0.39, 2.52, 0);
+    const fPoleMat = std('#b5bdc6', { roughness: 0.4, metalness: 0.6 }, 0.2);
+    const fClothMat = floodlit(new THREE.MeshStandardMaterial({ roughness: 0.7, side: THREE.DoubleSide }), 0.45);
+    const fPole = new THREE.InstancedMesh(fPoleGeo, fPoleMat, flagSpots.length);
+    const fCloth = new THREE.InstancedMesh(fClothGeo, fClothMat, flagSpots.length);
+    flagSpots.forEach(([x, n], i) => {
+      q4.setFromAxisAngle(UP, Math.atan2(fx, -fn) + (rand() - 0.5) * 0.9);
+      m4.compose(v3.set(x - 0.3, 1.5, -n - 0.2), q4, s3.set(1, 1, 1));
+      fPole.setMatrixAt(i, m4);
+      fCloth.setMatrixAt(i, m4);
+      fCloth.setColorAt(i, c.set(umbColors[Math.floor(rand() * umbColors.length)]));
+    });
+    g.add(fPole, fCloth);
+  }
 }
 
 /** 看台轮廓：OSM 中有的直接用；没有的（C 草地）用 data.js 里按卫星影像描出的轮廓 */
@@ -959,8 +1026,19 @@ function buildClub(spec, common) {
 
 export function buildStands(scene, track) {
   TRACK = track;
+  const concreteTex = canvasTex(256, 256, (c, w, h) => {
+    c.fillStyle = '#c8cbd0'; c.fillRect(0, 0, w, h);
+    c.strokeStyle = 'rgba(72,78,84,0.18)'; c.lineWidth = 2;
+    for (let y = 0; y < h; y += 64) { c.beginPath(); c.moveTo(0, y); c.lineTo(w, y); c.stroke(); }
+    for (let x = 0; x < w; x += 64) { c.beginPath(); c.moveTo(x, 0); c.lineTo(x, h); c.stroke(); }
+    for (let i = 0; i < 2400; i++) {
+      const v = 165 + Math.floor(Math.random() * 48);
+      c.fillStyle = `rgba(${v},${v},${v},0.22)`;
+      c.fillRect(Math.random() * w, Math.random() * h, 2, 2);
+    }
+  }, [0.16, 0.16]);
   const mats = {
-    concrete: std('#c4c7cd', { roughness: 0.9 }, 0.2),
+    concrete: std('#c4c7cd', { map: concreteTex, roughness: 0.9 }, 0.2),
     white: std('#c9ced5', { roughness: 0.5, metalness: 0.25 }, 0.18),
     dark: std('#2a2c31', { roughness: 0.6 }, 0.2),
     vomDark: new THREE.MeshStandardMaterial({ color: '#141518', roughness: 0.95, side: THREE.DoubleSide }), // 出入口门洞

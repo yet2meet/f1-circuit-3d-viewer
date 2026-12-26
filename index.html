@@ -86,9 +86,36 @@
 
   <div class="minimap glass" id="minimap"></div>
 
+  <div id="driverMenu" class="driver-menu glass hidden" role="listbox" aria-label="车手列表"></div>
+  <div id="raceHud" class="race-hud glass" hidden aria-live="polite">
+    <button id="hudPrev" class="hud-nav" title="上一位车手" aria-label="上一位车手">
+      <svg viewBox="0 0 24 24"><path d="M15 6l-6 6 6 6"/></svg>
+    </button>
+    <button id="hudDriverBtn" class="hud-driver" type="button" aria-haspopup="listbox" aria-expanded="false" title="点击选择车手">
+      <i id="hudBar" class="hud-bar"></i>
+      <div class="hud-id">
+        <b id="hudCode">#1 VER</b>
+        <span id="hudTeam">Red Bull Racing</span>
+      </div>
+      <svg class="hud-chev" viewBox="0 0 24 24"><path d="M7 14l5-5 5 5"/></svg>
+    </button>
+    <div class="hud-metrics">
+      <div class="hud-stat"><b id="hudSpeed">0</b><small>KM/H</small></div>
+      <div class="hud-stat"><b id="hudGear">N</b><small>GEAR</small></div>
+      <span id="hudDrs" class="hud-drs">DRS</span>
+    </div>
+    <button id="hudMode" class="hud-mode" type="button" title="点击切换跟车视角">CHASE</button>
+    <button id="hudNext" class="hud-nav" title="下一位车手" aria-label="下一位车手">
+      <svg viewBox="0 0 24 24"><path d="M9 6l6 6-6 6"/></svg>
+    </button>
+    <button id="hudExit" class="hud-exit" data-i18n="camExit">退出</button>
+  </div>
+
   <nav class="dock glass">
     <button id="zoomOut" title="缩小" aria-label="缩小" data-i18n-title="zoomOut" data-i18n-aria="zoomOut"><svg viewBox="0 0 24 24"><path d="M5 12h14"/></svg></button>
     <button id="zoomIn" title="放大" aria-label="放大" data-i18n-title="zoomIn" data-i18n-aria="zoomIn"><svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg></button>
+    <i></i>
+    <button id="camModeBtn" class="wide" title="切换视角：自由 / 追尾 / 车载 / 转播" aria-label="切换视角" data-i18n-title="camModeTitle"><svg viewBox="0 0 24 24"><rect x="3" y="7" width="13" height="10" rx="2"/><path d="M16 10l5-3v10l-5-3z"/></svg><span id="camModeLbl" data-i18n="camFree">跟车</span></button>
     <i></i>
     <button id="home" class="wide" title="回到全景" data-i18n-title="homeTitle"><svg viewBox="0 0 24 24"><path d="M4 11.5 12 5l8 6.5M6.5 10v8.5h11V10"/></svg><span data-i18n="home">全景</span></button>
   </nav>

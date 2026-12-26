@@ -6,8 +6,9 @@ import { BASE_GROUND_SPAN, createBaseGroundMaterial } from './textures.js';
 function glowTexture() {
   return canvasTex(64, 64, (c) => {
     const g = c.createRadialGradient(32, 32, 0, 32, 32, 32);
-    g.addColorStop(0, 'rgba(255,255,255,1)');
-    g.addColorStop(0.25, 'rgba(255,244,214,0.55)');
+    g.addColorStop(0, 'rgba(255,255,255,0.95)');
+    g.addColorStop(0.14, 'rgba(255,244,214,0.48)');
+    g.addColorStop(0.42, 'rgba(255,240,200,0.08)');
     g.addColorStop(1, 'rgba(255,240,200,0)');
     c.fillStyle = g; c.fillRect(0, 0, 64, 64);
   });
@@ -189,24 +190,27 @@ export function buildEnvironment(scene, track, stands, renderer, cfg) {
     }
   }
   const nP = poles.length / 3, PH = 26;
+  const polePositions = [];
   const poleMesh = new THREE.InstancedMesh(new THREE.CylinderGeometry(0.28, 0.5, PH, 6), std('#9aa0a8', { metalness: 0.6, roughness: 0.4 }, 0.3), nP);
   const headGeo = new THREE.BoxGeometry(4.2, 1.2, 0.8); headGeo.translate(0, 0, 0.6);
   const headMesh = new THREE.InstancedMesh(headGeo, lampMat('#f5f5f5', '#fff6de', 6), nP);
   const gp = [];
   for (let i = 0; i < nP; i++) {
-    const x = poles[i * 3], z = poles[i * 3 + 1];
+    const x = poles[i * 3], z = poles[i * 3 + 1], yaw = poles[i * 3 + 2];
     p3.set(x, PH / 2, z); q.identity(); s3.set(1, 1, 1);
     poleMesh.setMatrixAt(i, m4.compose(p3, q, s3));
-    p3.set(x, PH, z); q.setFromAxisAngle(up, poles[i * 3 + 2]);
+    p3.set(x, PH, z); q.setFromAxisAngle(up, yaw);
     headMesh.setMatrixAt(i, m4.compose(p3, q, s3));
     gp.push(x, PH, z);
+    polePositions.push({ x, y: PH, z, yaw });
   }
+  env.polePositions = polePositions;
   poleMesh.castShadow = true;
   scene.add(poleMesh, headMesh);
   const gg = new THREE.BufferGeometry();
   gg.setAttribute('position', new THREE.Float32BufferAttribute(gp, 3));
   const glow = new THREE.Points(gg, new THREE.PointsMaterial({
-    map: glowTexture(), size: 46, sizeAttenuation: true, transparent: true, opacity: 0,
+    map: glowTexture(), size: 18, sizeAttenuation: true, transparent: true, opacity: 0,
     blending: THREE.AdditiveBlending, depthWrite: false, color: '#fff2d2', fog: false,
   }));
   scene.add(glow);
@@ -229,7 +233,7 @@ export function buildEnvironment(scene, track, stands, renderer, cfg) {
 
   // ── 环境反射：按当前天气按需懒烘焙并缓存（首屏只烤默认时段 1 张，明显加快进场） ──
   const envs = {};
-  let envScene = null, envU = null;
+  let envScene = null, envU = null, envRimMat = null, envBandMat = null, envNightRing = null;
   env.getEnv = (key = 'day') => {
     if (!renderer) return null;
     if (envs[key]) return envs[key];
@@ -237,32 +241,88 @@ export function buildEnvironment(scene, track, stands, renderer, cfg) {
       envScene = new THREE.Scene();
       envU = THREE.UniformsUtils.clone(skyU);
       envScene.add(new THREE.Mesh(new THREE.SphereGeometry(1, 32, 16), skyMaterial(envU)));
+
+      // Richer horizon rim & specular sky bands for crisp clearcoat / visor / glass reflections
+      const rimGeo = new THREE.CylinderGeometry(18, 18, 2.2, 48, 1, true);
+      envRimMat = new THREE.MeshBasicMaterial({
+        color: '#ffffff', side: THREE.BackSide, transparent: true, opacity: 0.22,
+        blending: THREE.AdditiveBlending, depthWrite: false,
+      });
+      const rimMesh = new THREE.Mesh(rimGeo, envRimMat);
+      rimMesh.position.y = 1.6;
+      envScene.add(rimMesh);
+
+      envBandMat = new THREE.MeshBasicMaterial({
+        color: '#eef6ff', side: THREE.DoubleSide, transparent: true, opacity: 0.28,
+        blending: THREE.AdditiveBlending, depthWrite: false,
+      });
+      const bandConfigs = [
+        [0, 13.5, 0, Math.PI * 0.46, 0, 26, 3.2],
+        [8, 10.5, -10, Math.PI * 0.38, 0.7, 20, 2.4],
+        [-9, 11.2, 9, Math.PI * 0.40, -0.65, 18, 2.2],
+      ];
+      for (const [bx, by, bz, rx, ry, bw, bh] of bandConfigs) {
+        const band = new THREE.Mesh(new THREE.PlaneGeometry(bw, bh), envBandMat);
+        band.position.set(bx, by, bz);
+        band.rotation.set(rx, ry, 0);
+        band.lookAt(0, 0, 0);
+        envScene.add(band);
+      }
+
+      // Subtle stadium floodlight dot ring baked into night PMREM reflections
+      const ringPts = [];
+      for (let i = 0; i < 16; i++) {
+        const a = (i / 16) * Math.PI * 2;
+        ringPts.push(Math.cos(a) * 16, 4.2 + (i % 2) * 0.8, Math.sin(a) * 16);
+      }
+      const rGeo = new THREE.BufferGeometry();
+      rGeo.setAttribute('position', new THREE.Float32BufferAttribute(ringPts, 3));
+      envNightRing = new THREE.Points(rGeo, new THREE.PointsMaterial({
+        color: '#fff1cc', size: 2.2, sizeAttenuation: true, transparent: true, opacity: 0,
+        blending: THREE.AdditiveBlending, depthWrite: false,
+      }));
+      envScene.add(envNightRing);
     }
     if (key === 'day') {
       envU.top.value.copy(DAY.top); envU.bottom.value.copy(DAY.bottom);
       envU.ground.value.set('#c9ccd1'); envU.sunDir.value.copy(DAY.sunPos).normalize();
       envU.sunColor.value.copy(DAY.sun); envU.sunAmt.value = 1; envU.moonAmt.value = 0; envU.duskAmt.value = 0;
       envU.cloudAmt.value = 0.25; envU.cloudColor.value.set('#eef4fb'); envU.cloudLit.value.set('#ffffff');
+      envRimMat.color.set('#dceeff'); envRimMat.opacity = 0.22;
+      envBandMat.color.set('#ffffff'); envBandMat.opacity = 0.34;
+      envNightRing.material.opacity = 0;
     } else if (key === 'overcast') {
       envU.top.value.set('#7c8b9c'); envU.bottom.value.set('#c7d1dc');
       envU.ground.value.set('#6e747c'); envU.sunDir.value.copy(DAY.sunPos).normalize();
       envU.sunColor.value.set('#dce4ee'); envU.sunAmt.value = 0.14; envU.moonAmt.value = 0; envU.duskAmt.value = 0;
       envU.cloudAmt.value = 0.88; envU.cloudColor.value.set('#95a2b0'); envU.cloudLit.value.set('#dce3ec');
+      envRimMat.color.set('#cfd8e2'); envRimMat.opacity = 0.18;
+      envBandMat.color.set('#e6ecf2'); envBandMat.opacity = 0.22;
+      envNightRing.material.opacity = 0;
     } else if (key === 'storm') {
       envU.top.value.set('#384352'); envU.bottom.value.set('#707e8f');
       envU.ground.value.set('#3c4149'); envU.sunDir.value.copy(DAY.sunPos).normalize();
       envU.sunColor.value.set('#a2b0c2'); envU.sunAmt.value = 0.04; envU.moonAmt.value = 0; envU.duskAmt.value = 0;
       envU.cloudAmt.value = 0.96; envU.cloudColor.value.set('#475262'); envU.cloudLit.value.set('#8996a8');
+      envRimMat.color.set('#8b9db3'); envRimMat.opacity = 0.12;
+      envBandMat.color.set('#9fb0c4'); envBandMat.opacity = 0.14;
+      envNightRing.material.opacity = 0;
     } else if (key === 'dusk') {
       envU.top.value.copy(DUSK.top); envU.bottom.value.copy(DUSK.bottom);
       envU.ground.value.set('#6e5b4e'); envU.sunDir.value.copy(DUSK.skySunPos).normalize();
       envU.sunColor.value.copy(DUSK.sun); envU.sunAmt.value = 1.0; envU.moonAmt.value = 0.25; envU.duskAmt.value = 1;
       envU.cloudAmt.value = 0.42; envU.cloudColor.value.set('#9c7f90'); envU.cloudLit.value.set('#ffc488');
+      envRimMat.color.set('#ffaa66'); envRimMat.opacity = 0.30;
+      envBandMat.color.set('#ffd4a8'); envBandMat.opacity = 0.26;
+      envNightRing.material.opacity = 0.35;
     } else {
       envU.top.value.copy(NIGHT.top); envU.bottom.value.copy(NIGHT.bottom);
       envU.ground.value.set('#0b0d10'); envU.sunDir.value.copy(MOON.pos).normalize();
       envU.sunColor.value.copy(NIGHT.sun); envU.sunAmt.value = 0; envU.moonAmt.value = 1; envU.duskAmt.value = 0;
       envU.cloudAmt.value = 0.14; envU.cloudColor.value.set('#141c2e'); envU.cloudLit.value.set('#304368');
+      envRimMat.color.set('#334e7c'); envRimMat.opacity = 0.18;
+      envBandMat.color.set('#89a8d8'); envBandMat.opacity = 0.10;
+      envNightRing.material.opacity = 0.95;
     }
     const pmrem = new THREE.PMREMGenerator(renderer);
     const rt = pmrem.fromScene(envScene, 0.02);
@@ -425,27 +485,43 @@ export function applyTime(env, scene, t) {
   });
 }
 
-/** 阴影范围跟随视角：镜头越近，阴影贴图覆盖的范围越小、越清晰 */
+/** 阴影范围跟随视角：镜头越近，阴影贴图覆盖的范围越小、越清晰；光空间纹素对齐消除过弯阴影爬行闪动 */
 // 斜看时镜头附近的物体也要在阴影范围内：阴影中心从目标点往镜头的地面投影挪一段，范围同时覆盖两者
 const _fitC = new THREE.Vector3();
-export function fitShadow(env, aim, dist, eye, force = false) {
-  let target = aim, half = THREE.MathUtils.clamp(dist * 0.85, 45, 1300);
+const _lFwd = new THREE.Vector3();
+const _lRight = new THREE.Vector3();
+const _lUp = new THREE.Vector3();
+const _snapT = new THREE.Vector3();
+const _wUp = new THREE.Vector3(0, 1, 0);
+const _defSunDir = new THREE.Vector3(0.4, 0.75, -0.5).normalize();
+export function fitShadow(env, aim, dist, eye, force = false, fixedHalf = 0) {
+  let target = aim, half = fixedHalf > 0 ? fixedHalf : THREE.MathUtils.clamp(dist * 0.85, 45, 1300);
   if (eye) {
     _fitC.set(eye.x, 0, eye.z);
     const span = Math.hypot(_fitC.x - aim.x, _fitC.z - aim.z);
     _fitC.lerpVectors(aim, _fitC, 0.45).setY(0);
     target = _fitC;
-    half = THREE.MathUtils.clamp(Math.max(dist * 0.6, span * 0.6 + 30), 45, 1300);
+    if (!(fixedHalf > 0)) {
+      half = THREE.MathUtils.clamp(Math.max(dist * 0.6, span * 0.6 + 30), 45, 1300);
+    }
   }
   const cam = env.sun.shadow.camera;
   const curHalf = cam.right;
   const texel = (half * 2) / env.sun.shadow.mapSize.x;
-  const tx = Math.round(target.x / texel) * texel, tz = Math.round(target.z / texel) * texel;
-  const shiftSq = (env.sun.target.position.x - tx) ** 2 + (env.sun.target.position.z - tz) ** 2;
-  const moveThresh = Math.max(texel * 6, curHalf * 0.04);
+  _lFwd.copy(env.sunDir || _defSunDir).normalize();
+  _lRight.crossVectors(_wUp, _lFwd);
+  if (_lRight.lengthSq() < 1e-6) _lRight.set(1, 0, 0);
+  else _lRight.normalize();
+  _lUp.crossVectors(_lFwd, _lRight).normalize();
+  const u = Math.round(target.dot(_lRight) / texel) * texel;
+  const v = Math.round(target.dot(_lUp) / texel) * texel;
+  const w = target.dot(_lFwd);
+  _snapT.set(0, 0, 0).addScaledVector(_lRight, u).addScaledVector(_lUp, v).addScaledVector(_lFwd, w);
+  const shiftSq = env.sun.target.position.distanceToSquared(_snapT);
+  const moveThresh = Math.max(texel * 8, fixedHalf > 0 ? fixedHalf * 0.20 : curHalf * 0.07);
   const moved = force || shiftSq > moveThresh * moveThresh;
   if (moved) {
-    env.sun.target.position.set(tx, 0, tz);
+    env.sun.target.position.copy(_snapT);
     env.sun.target.updateMatrixWorld();
   }
   if (env.sunDir) env.sun.position.copy(env.sun.target.position).addScaledVector(env.sunDir, 2000);

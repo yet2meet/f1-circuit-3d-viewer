@@ -1150,7 +1150,7 @@ function buildCasinoDistrict(scene, track, map, getGround) {
     && distToVistaAxis(px, pn) >= 7.2
     && distToPoly(px, pn, fountain) > 7.2
     && !containsPoly(casino, px, pn)
-    && (!track || track.distTo(px, -pn, 1) >= 8.2)
+    && (!track || track.distTo(px, -pn, 1) >= 10.5)
   );
   if (palmSpots.length) {
     const trunkGeo = buildCurvedPalmTrunkGeo(6, 0.24, 0.13, 0.72);
@@ -1194,7 +1194,7 @@ function buildCasinoDistrict(scene, track, map, getGround) {
     [176.5, 315.5], [186.5, 312.5], [178.0, 297.0],
   ].filter(([lx, ln]) =>
     containsPoly(casinoSquare, lx, ln)
-    && (!track || track.distTo(lx, -ln, 1) >= 7.2)
+    && (!track || track.distTo(lx, -ln, 1) >= 9.2)
   );
   for (const [lx, ln] of lampSpots) {
     lampBatch.add(creamStone, new THREE.CylinderGeometry(0.28, 0.36, 0.45, 10).translate(lx, plazaY + 0.22, -ln));

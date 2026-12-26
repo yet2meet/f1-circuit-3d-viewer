@@ -223,19 +223,91 @@ export function buildVenue(scene, track, pitb) {
   }
   asGround(slots, -0.9); asGround(sides, -0.9);
   g.add(slots, sides);
-  // 发车灯架：横跨赛道
+  // 发车灯架：横跨赛道（含 F1 官方龙门架涂装板 + 动态五红灯发车倒计时序列）
   const gantry = new THREE.Group();
   gantry.position.set(sp.x, 0, sp.z); gantry.rotation.y = rotS;
-  for (const sx of [-1, 1]) { const post = new THREE.Mesh(new THREE.BoxGeometry(0.6, 7.2, 0.6), steel); post.position.set(sx * (HW + 1.5), 3.6, 0); gantry.add(post); }
-  const beam = new THREE.Mesh(new THREE.BoxGeometry(HW * 2 + 3.6, 1.3, 1.1), dark); beam.position.set(0, 7.0, 0);
+  for (const sx of [-1, 1]) {
+    const post = new THREE.Mesh(new THREE.BoxGeometry(0.65, 7.6, 0.65), steel);
+    post.position.set(sx * (HW + 1.5), 3.8, 0);
+    gantry.add(post);
+    // 支撑斜撑
+    const brace = new THREE.Mesh(new THREE.BoxGeometry(0.26, 2.2, 0.26), dark);
+    brace.position.set(sx * (HW + 0.9), 6.2, 0);
+    brace.rotation.z = sx * 0.52;
+    gantry.add(brace);
+  }
+  const gantryFasciaTex = canvasTex(1536, 128, (cx, w, h) => {
+    cx.fillStyle = '#0e131b';
+    cx.fillRect(0, 0, w, h);
+    cx.fillStyle = '#e10600';
+    cx.fillRect(0, 0, w, 10);
+    cx.fillRect(0, h - 8, w, 8);
+    // 左侧 aramco（等比宽块）
+    cx.fillStyle = '#00a388';
+    cx.fillRect(28, 22, 268, 84);
+    cx.fillStyle = '#ffffff';
+    cx.font = '800 40px "Helvetica Neue", Arial, sans-serif';
+    cx.textAlign = 'center'; cx.textBaseline = 'middle';
+    cx.fillText('aramco', 162, 66, 236);
+    // 中间 FORMULA 1 · SHANGHAI GP
+    cx.fillStyle = '#e10600';
+    cx.font = 'italic 900 58px "Helvetica Neue", Arial, sans-serif';
+    cx.fillText('F1', w / 2 - 208, 66);
+    cx.fillStyle = '#f8fafc';
+    cx.font = '800 42px "Helvetica Neue", Arial, sans-serif';
+    cx.fillText('SHANGHAI GP', w / 2 + 52, 66, 420);
+    // 右侧 TAG HEUER（等比宽块）
+    cx.fillStyle = '#f8fafc';
+    cx.fillRect(w - 296, 22, 268, 84);
+    cx.fillStyle = '#006837';
+    cx.fillRect(w - 296, 22, 268, 42);
+    cx.fillStyle = '#ffffff';
+    cx.font = '800 32px "Helvetica Neue", Arial, sans-serif';
+    cx.fillText('TAG', w - 162, 44, 240);
+    cx.fillStyle = '#e10600';
+    cx.font = '800 28px "Helvetica Neue", Arial, sans-serif';
+    cx.fillText('HEUER', w - 162, 86, 240);
+  });
+  const gantryFasciaMat = new THREE.MeshStandardMaterial({
+    map: gantryFasciaTex, emissiveMap: gantryFasciaTex, emissive: '#ffffff', emissiveIntensity: 0.45, roughness: 0.4,
+  });
+  const beam = new THREE.Mesh(new THREE.BoxGeometry(HW * 2 + 3.8, 1.45, 1.25), dark);
+  beam.position.set(0, 7.1, 0);
   gantry.add(beam);
-  const redLamp = new THREE.MeshStandardMaterial({ color: '#300', emissive: '#ff2014', emissiveIntensity: 3 });
-  for (let i = 0; i < 5; i++) for (const yy of [6.75, 7.25]) {
-    const l = new THREE.Mesh(new THREE.CircleGeometry(0.22, 12), redLamp);
-    l.position.set(-2 + i, yy, -0.57); l.rotation.y = Math.PI;
-    gantry.add(l);
+  // 正反双面赞助商门楣
+  const frontFascia = new THREE.Mesh(new THREE.PlaneGeometry(HW * 2 + 3.5, 1.32), gantryFasciaMat);
+  frontFascia.position.set(0, 7.1, 0.64);
+  const backFascia = new THREE.Mesh(new THREE.PlaneGeometry(HW * 2 + 3.5, 1.32), gantryFasciaMat);
+  backFascia.position.set(0, 7.1, -0.64);
+  backFascia.rotation.y = Math.PI;
+  gantry.add(frontFascia, backFascia);
+
+  // 5 组独立控制的 F1 发车红灯组（从左到右依次点亮 → Lights Out!）
+  const startLightGroups = [];
+  const startLampHousing = new THREE.BoxGeometry(0.68, 1.08, 0.34);
+  for (let i = 0; i < 5; i++) {
+    const housing = new THREE.Mesh(startLampHousing, dark);
+    housing.position.set(-2.2 + i * 1.1, 5.95, -0.58);
+    gantry.add(housing);
+    const mat = new THREE.MeshStandardMaterial({ color: '#2a0909', emissive: '#ff1e12', emissiveIntensity: 0, roughness: 0.25 });
+    for (const yy of [5.72, 6.18]) {
+      const l = new THREE.Mesh(new THREE.CircleGeometry(0.2, 16), mat);
+      l.position.set(-2.2 + i * 1.1, yy, -0.76);
+      l.rotation.y = Math.PI;
+      gantry.add(l);
+    }
+    startLightGroups.push(mat);
   }
   g.add(gantry);
+  let startClock = 0;
+  const updateStartLights = (dt) => {
+    startClock = (startClock + dt) % 10.5;
+    // 0..5s: 逐秒点亮第 1~5 组红灯；5..6.4s: 五灯全亮悬停；6.4..10.5s: 熄灯发车
+    const litCount = startClock < 5.0 ? Math.floor(startClock) + 1 : startClock < 6.4 ? 5 : 0;
+    for (let i = 0; i < 5; i++) {
+      startLightGroups[i].emissiveIntensity = i < litCount ? 3.8 : 0.0;
+    }
+  };
 
   // 维修通道时钟：TAG Heuer 自 2025 年起接替 Rolex 成为 F1 官方计时（维修墙上的时钟随之更换）。
   // 只用文字字样，显示上海当地时间；具体位置为近似（立在发车线旁的维修墙上）。
@@ -415,5 +487,5 @@ export function buildVenue(scene, track, pitb) {
   }
 
   scene.add(g);
-  return { startIndex: iS, updateClock };
+  return { startIndex: iS, updateClock, updateStartLights };
 }

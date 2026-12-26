@@ -59,6 +59,7 @@ export default defineCircuit({
     const path = buildPitPath(map.pit);
     const pitAt = indexPath(path.pts, false, 20);
     const track = buildTrack(scene, {
+      circuitId: 'au',
       points: map.track,
       pit: map.pit,
       hw: 6.5,

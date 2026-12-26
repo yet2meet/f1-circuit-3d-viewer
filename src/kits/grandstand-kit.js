@@ -3,7 +3,7 @@ import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { ROW_D, PITCH, seatGeometry, seatMatrix, seatColor } from '../engine/seatkit.js';
 import { VOM_W, vomRows, addVomitory, buildVomitoryMeshes } from './stand-entrance.js';
-import { std, floodlit } from '../engine/util.js';
+import { std, floodlit, canvasTex, lampMat } from '../engine/util.js';
 import { curvedStandPlan, sweepStandSlab } from './grandstand-curve.js';
 
 function clip(poly, axis, value, keepAbove) {
@@ -38,16 +38,25 @@ function spans(poly, v) {
 
 export function buildGrandstands(scene, track, specs) {
   const stands = [], hitboxes = [];
-  const seatGeo = mergeGeometries([seatGeometry(),
-    new THREE.BoxGeometry(0.06, 0.41, 0.18).translate(-0.135, 0.205, 0.07),
-    new THREE.BoxGeometry(0.06, 0.41, 0.18).translate(0.135, 0.205, 0.07),
-  ]);
+  const seatGeo = seatGeometry();
   const benchGeo = specs.some(spec => spec.bench)
     ? new THREE.BoxGeometry(PITCH - 0.015, 0.10, 0.33).translate(0, 0.25, 0) : null;
+  const deckTex = canvasTex(256, 256, (c, w, h) => {
+    c.fillStyle = '#aeb4b9'; c.fillRect(0, 0, w, h);
+    c.strokeStyle = 'rgba(70,76,82,0.22)'; c.lineWidth = 2;
+    for (let y = 0; y < h; y += 64) { c.beginPath(); c.moveTo(0, y); c.lineTo(w, y); c.stroke(); }
+    for (let x = 0; x < w; x += 64) { c.beginPath(); c.moveTo(x, 0); c.lineTo(x, h); c.stroke(); }
+    for (let i = 0; i < 2400; i++) {
+      const v = 150 + Math.floor(Math.random() * 48);
+      c.fillStyle = `rgba(${v},${v},${v},0.22)`;
+      c.fillRect(Math.random() * w, Math.random() * h, 2, 2);
+    }
+  }, [0.18, 0.18]);
   const seatMat = floodlit(new THREE.MeshStandardMaterial({ roughness: 0.55 }), 0.58);
   const carpetMat = floodlit(new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.6, side: THREE.DoubleSide }), 0.58);
-  const deckMat = std('#a6adb2', { roughness: 0.9 }, 0.28);
-  const stairMat = std('#91a5b4', { roughness: 0.95 }, 0.24);
+  const deckMat = std('#a6adb2', { map: deckTex, roughness: 0.9 }, 0.28);
+  const stairMat = std('#91a5b4', { map: deckTex, roughness: 0.95 }, 0.24);
+  const canopyLedMat = lampMat('#e8f1ff', '#fff0d2', 2.4);
   const portalMat = std('#c9ced5', { roughness: 0.5, metalness: 0.25 }, 0.18);
   const portalDark = new THREE.MeshStandardMaterial({ color: '#141518', roughness: 0.95, side: THREE.DoubleSide });
   const edgeMat = std('#e6c34c', { roughness: 0.77 }, 0.46);
@@ -421,7 +430,9 @@ export function buildGrandstands(scene, track, specs) {
         surface.setAttribute('uv', new THREE.Float32BufferAttribute(new Float32Array(vertices.length / 3 * 2), 2));
         add(membrane, surface);
         for (let k = 0; k < 8; k++) {
-          beam(membrane, sample(k / 8, 0), sample((k + 1) / 8, 0), 0.20);
+          const p0 = sample(k / 8, 0), p1 = sample((k + 1) / 8, 0);
+          beam(membrane, p0, p1, 0.20);
+          beam(canopyLedMat, p0.clone().setY(p0.y - 0.18), p1.clone().setY(p1.y - 0.18), 0.09);
           beam(steel, sample(0.5, k / 8), sample(0.5, (k + 1) / 8), 0.15);
         }
         const rear = sample(0.5, 1);
@@ -459,6 +470,13 @@ export function buildGrandstands(scene, track, specs) {
         beam(steel, toWorld(u, postV, 0.05), toWorld(u, postV, roofY(postV) - 0.16), 0.18);
         const braceV = THREE.MathUtils.lerp(a, b, 0.63);
         beam(steel, toWorld(u, postV, roofY(postV) - 1.05), toWorld(u, braceV, roofY(braceV) - 0.16), 0.095);
+      }
+      // Under-canopy LED stadium light strip along front roof beam
+      const ledSteps = curve ? Math.max(2, Math.ceil(L / 6)) : 1;
+      for (let i = 0; i < ledSteps; i++) {
+        const ua = THREE.MathUtils.lerp(u0, u1, i / ledSteps);
+        const ub = THREE.MathUtils.lerp(u0, u1, (i + 1) / ledSteps);
+        beam(canopyLedMat, toWorld(ua, v0 + 0.18, roofY(v0) - 0.18), toWorld(ub, v0 + 0.18, roofY(v0) - 0.18), 0.11);
       }
     }
     targetBatches = batches;

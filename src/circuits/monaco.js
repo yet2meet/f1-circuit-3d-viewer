@@ -80,6 +80,7 @@ export default defineCircuit({
     const skipScenery = (i) => i > 736 && i < 908;
 
     const track = buildTrack(scene, {
+      circuitId: 'mc',
       points: map.track,
       pit: map.pit,
       hw: 5.5,

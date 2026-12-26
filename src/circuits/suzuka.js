@@ -62,6 +62,7 @@ export default defineCircuit({
     await step(0.26, tr('铺设铃鹿赛道', 'Laying the Suzuka circuit'));
     let path, trackAt, pitAt, frame;
     const track = buildTrack(scene, {
+      circuitId: 'jp',
       points: map.track, pit: map.pit, hw: 6.5, pitSide: 'right', wallGap: 3.3,
       runoff: true, runoffScale: 0.49,
       setTrackHeights: points => setCrossoverHeights(points, bridge, upperHeight),

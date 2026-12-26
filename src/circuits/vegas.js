@@ -75,6 +75,7 @@ export default defineCircuit({
     const pitExitIdx = map.pit.at(-1);
 
     const track = buildTrack(scene, {
+      circuitId: 'lv',
       points: map.track,
       pit: map.pit,
       hw: 6.5,

@@ -88,7 +88,7 @@ export function defineCircuit(def) {
         if (shadowBias != null) env.sun.shadow.normalBias = shadowBias;
         if (built.glows?.length) env.glows.push(...built.glows);
       }
-      const cars = built.cars ?? buildCars(scene, built.track);
+      const cars = built.cars ?? buildCars(scene, built.track, undefined, ctx.brand);
       const {
         envOpts: _eo,
         hideGround: _hg,

@@ -86,6 +86,7 @@ export default defineCircuit({
     // 赛道半宽取 6.5 m（路宽约 13 m，示意；街道赛护墙紧贴路面）
     let asphalt, asphaltUV, entryEdges, exitKerbs;
     const track = buildTrack(scene, {
+      circuitId: 'sg',
       points: TRACK_POINTS, pit: PIT, hw: 6.5, runoff: false, ads: ADS, kerbCurv: 0.006, pitSide: 'left',
       finishAsphalt: (material, path, uvMetres) => {
         asphalt = material;
@@ -99,6 +100,7 @@ export default defineCircuit({
     // F1 Pit Building（P 房）：位置与轮廓取自 OSM；建模与上海维修楼同一套——车库、车队名称牌与标志、赛车、技师、工程师控制台、遥测屏
     const frame = pitFrame(PITB);
     const pitb = buildPitBuilding(scene, brand, {
+      circuitId: 'sg',
       P: frame, trackPoints: TRACK_POINTS, trackLabel: { name: 'MARINA BAY', km: '4.927 km' },
       garageSlots: SG_GARAGE_SLOTS, showApron: false, podium: false,
       band: ['FORMULA 1', '新加坡大奖赛', 'SINGAPORE GRAND PRIX', '滨海湾街道赛道', 'MARINA BAY 2026', 'FORMULA 1'], tvLive: 'LIVE · MARINA BAY',

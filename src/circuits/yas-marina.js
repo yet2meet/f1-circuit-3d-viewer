@@ -54,6 +54,7 @@ export default defineCircuit({
       return hit && Math.abs(p.y - hit.height) < 0.65 && hit.d < reach;
     };
     const track = buildTrack(scene, {
+      circuitId: 'ae',
       points: map.track, hw: 6.5, wallGap: 3.2, wallColor: '#a8b6b7', runoffScale: 0.65,
       runoffMaterial: std('#189eac', { roughness: 0.91 }, 0.49),
       finishAsphalt: plainAsphalt('#45494f'),

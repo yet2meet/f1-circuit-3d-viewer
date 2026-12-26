@@ -57,11 +57,11 @@ export default defineCircuit({
   /** 搭建场景。step(进度, 文字) 让出主线程并更新启动页文字 */
   async setup(scene, { step, brand, tr }) {
     await step(0.3, tr('铺设上赛赛道', 'Laying Shanghai circuit'));
-    const track = buildTrack(scene, { points: OSM_TRACK, pit: OSM_PIT, hw: 7.5, runoff: true, ads: ADS });
+    const track = buildTrack(scene, { circuitId: 'sh', points: OSM_TRACK, pit: OSM_PIT, hw: 7.5, runoff: true, ads: ADS });
     await step(0.45, tr('布置看台与座席', 'Placing grandstands & seats'));
     const { stands, hitboxes } = buildStands(scene, track);
     await step(0.6, tr('搭建维修区与围场', 'Building pit lane & paddock'));
-    const pitb = buildPitBuilding(scene, brand, { P: OSM_STANDS.P[0], trackPoints: TRACK_POINTS });
+    const pitb = buildPitBuilding(scene, brand, { circuitId: 'sh', P: OSM_STANDS.P[0], trackPoints: TRACK_POINTS });
     const venue = buildVenue(scene, track, pitb);
     await step(0.68, tr('加载周边道路与建筑', 'Loading roads & buildings'));
     buildOSM(scene, { OSM_BUILDINGS, OSM_AREAS, OSM_LINES }, { venueZone });
@@ -76,10 +76,11 @@ export default defineCircuit({
         duskSun: { az: 264.6, el: 4.9 },
         moon: { az: 245.0, el: 32.0, phase: 0.28 },
       },
-      /** 每帧：卡丁车、维修区时钟、车库内部细节（离维修楼 260 m 以内才画） */
+      /** 每帧：卡丁车、维修区时钟、发车灯倒计时、车库内部细节（离维修楼 260 m 以内才画） */
       update: pitDetailUpdater(pitb, {
         onUpdate: (dt, camera) => {
           venue.updateClock(camera);
+          venue.updateStartLights(dt);
           karting.update(dt);
         },
       }),

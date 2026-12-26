@@ -44,6 +44,7 @@ export default defineCircuit({
     const pitAt = indexPath(path.pts, false, 20);
     const cross = V(...map.crossings[34404729][0]).lerp(V(...map.crossings[34404729][1]), 0.5);
     const track = buildTrack(scene, {
+      circuitId: 'it',
       points: map.track, pit: map.pit, hw: 6, pitSide: 'right',
       wallGap: 2.9, runoff: true, runoffScale: 0.56, vergeColor: '#a2ad88',
       wallColor: '#aeb3ae',

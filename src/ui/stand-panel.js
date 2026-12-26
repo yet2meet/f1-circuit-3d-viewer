@@ -10,7 +10,7 @@ export const badgeHtml = (code) => {
 };
 const X_ICON = '<svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6 6 18"/></svg>';
 
-export function mountStandPanel(detail, { circuit, fmtPrice, passLong, seatName, isMobile, maxSeats, signal, onAction }) {
+export function mountStandPanel(detail, { circuit, fmtPrice, passLong, seatName, isMobile, maxSeats, signal, onAction, getArrivalInfo = null }) {
   const modeledZones = circuit.unpriced || circuit.modeledZones;
   function zoneRow(z) {
     const sub = z.day ? `${tr('周五', 'Fri')} ${fmtPrice(z.day.fri)} · ${tr('周六', 'Sat')} ${fmtPrice(z.day.sat)} · ${tr('周日', 'Sun')} ${fmtPrice(z.day.sun)}` : L(z, 'note') || '';
@@ -76,9 +76,22 @@ export function mountStandPanel(detail, { circuit, fmtPrice, passLong, seatName,
       : `${gateCard}
          <div class="stat"><small>${tr('类型', 'Type')}</small><b>${spec.type === 'grass' ? tr('草地', 'Grass') : spec.type === 'walkabout' ? tr('站票区', 'Walkabout') : tr('款待', 'Hospitality')}</b></div>
          <div class="stat"><small>${spec.spectator ? tr('观赛区', 'Viewing area') : tr('座位', 'Seating')}</small><b>${spec.spectator?.grandstand ? tr('看台座席', 'Grandstand seat') : spec.spectator ? tr('观赛露台', 'Viewing terrace') : spec.type === 'grass' || spec.type === 'walkabout' ? tr('不对号', 'Unreserved') : tr('包厢', 'Suite')}</b></div>`;
+    const arrival = getArrivalInfo?.(s);
+    const arrivalHtml = arrival ? `
+      <div class="arrival-card">
+        <div class="arr-head">
+          <svg viewBox="0 0 24 24"><path d="M12 21s-6-5.2-6-10a6 6 0 1 1 12 0c0 4.8-6 10-6 10z"/><circle cx="12" cy="11" r="2.2"/></svg>
+          <b>${tr('入场指引', 'How to Arrive')}</b>
+          <span>${tr(`约 ${arrival.walkMin} 分钟`, `~${arrival.walkMin} min`)}${arrival.distMeters ? ` · ${arrival.distMeters} m` : ''}</span>
+        </div>
+        <div class="arr-gate">${L(arrival.gate, 'name')}</div>
+        ${arrival.transit ? `<div class="arr-sub">${tr('交通：', 'Transit: ')}${L(arrival.transit, 'name')}</div>` : ''}
+        ${arrival.tip || arrival.tipEn ? `<div class="arr-tip">${L(arrival, 'tip')}</div>` : ''}
+      </div>` : '';
     detail.innerHTML = `<div class="d-scroll">${head}
       <p class="d-desc">${L(spec, 'desc')}</p>
       <div class="stats${splitStats ? ' split' : ''}">${stats}</div>
+      ${arrivalHtml}
       ${spec.grouped ? `<div class="sec-title">${tr('选择分区', 'Choose a section')}</div><div class="chips wide">${(s.sectionBlocks ?? s.blocks).map((b) => `<button class="chip" data-act="group-zone" data-b="${b.idx}" style="--c:${spec.zones[b.zone].color}">${L(spec.zones[b.zone], 'name')}</button>`).join('')}</div>` : ''}
       ${circuit.unpriced ? '' : `<div class="sec-title">${tr('票价 · ', 'Prices · ')}${minPrice(spec) == null ? tr('官方渠道', 'Official channels') : passLong()}</div>${Object.values(spec.zones).map(zoneRow).join('')}`}
       <div class="actions">

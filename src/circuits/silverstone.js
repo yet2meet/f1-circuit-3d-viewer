@@ -169,6 +169,7 @@ export default defineCircuit({
   async setup(scene, { step, tr, brand }) {
     await step(0.3, tr('铺设银石赛道', 'Laying Silverstone circuit'));
     const track = buildTrack(scene, {
+      circuitId: 'gb',
       points: TRACK_POINTS, pit: osm.pit, hw: 7.5, runoff: true, pitSide: 'right', vergeColor: '#d3d6da',
       skipEdgeLine: skipPitEdge, ads: [['#eeeeee', '#444444', 'SILVERSTONE']],
       finishAsphalt: plainAsphalt('#34363b'),

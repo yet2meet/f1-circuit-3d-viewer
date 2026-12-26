@@ -20,7 +20,13 @@ import { buildCamLimits } from './engine/camlimits.js';
 import { createEngineAudio } from './engine/audio.js';
 import { buildTrackScreens } from './engine/screens.js';
 import { buildTrackside } from './engine/trackside.js';
-import { MARKED_SEAT_LIFT, MARKED_SEAT_SCALE, SELECTED_COLOR, pickSeat, seatColor, seatFacing, seatMatrix, seatWorld } from './engine/seatkit.js';
+import { buildGrandstandAtmosphere } from './engine/crowd.js';
+import { buildRaceAtmosphere } from './engine/atmosphere.js';
+import { buildVenueGates } from './engine/venue-gates.js';
+import { buildPaddockDecor } from './engine/paddock-decor.js';
+import { buildCircuitZoneAds } from './engine/circuit-zones-ads.js';
+import { createDriver } from './engine/driver.js';
+import { MARKED_SEAT_LIFT, MARKED_SEAT_SCALE, SELECTED_COLOR, createSeatLOD, pickSeat, seatColor, seatFacing, seatMatrix, seatWorld } from './engine/seatkit.js';
 import {
   WEATHER, WEATHER_PRESETS,
   applyWeatherInstant, createWeatherState, createRainCurtain,
@@ -162,9 +168,16 @@ export async function prepareCircuit(circuit, progress, initialProfile) {
   const camLimits = buildCamLimits(stands, { buildings: built.camBuildings || profile.osmData.OSM_BUILDINGS, venue: built.camVenue || profile.venue,
     groundAt: built.groundAt, mapBounds: profile.mapCamera?.bounds });
   const screens = buildTrackScreens(scene, built.track, stands, { name: circuit.shortEn || circuit.nameEn, groundAt: built.groundAt });
-  const trackside = buildTrackside(scene, built.track, { ...profile.trackside, groundAt: built.groundAt });
+  const trackside = buildTrackside(scene, built.track, { ...profile.trackside, groundAt: built.groundAt, circuitId: circuit.id, circuitName: circuit.shortEn || circuit.nameEn, stands });
+  const crowd = buildGrandstandAtmosphere(scene, stands, built.track, { circuitId: circuit.id, groundAt: built.groundAt, mobile: MOBILE });
+  const atmosphere = buildRaceAtmosphere(scene, built.track, stands, env, { circuitId: circuit.id, groundAt: built.groundAt });
+  const venueGates = buildVenueGates(scene, built.track, stands, { circuitId: circuit.id, groundAt: built.groundAt, roads: profile.osmData?.OSM_LINES || null });
+  const paddockDecor = buildPaddockDecor(scene, built.track, stands, { circuitId: circuit.id, groundAt: built.groundAt, mainPlaza: venueGates.mainPlaza });
+  const zoneAds = buildCircuitZoneAds(scene, built.track, stands, { circuitId: circuit.id, groundAt: built.groundAt, turns: profile.TURNS });
   const rain = createRainCurtain(scene);
-  const entry = { circuit, scene, profile, built, sat, emissives, camLimits, screens, trackside, rain };
+  emissives.push(...nightEmissives.splice(0));
+  const updateSeats = createSeatLOD(stands, MOBILE);
+  const entry = { circuit, scene, profile, built, sat, emissives, camLimits, screens, trackside, crowd, atmosphere, venueGates, paddockDecor, zoneAds, rain, updateSeats };
   const camera = new THREE.PerspectiveCamera(38, 1, 30, 14000);
   const home = { pos: new THREE.Vector3(), target: new THREE.Vector3() };
   homeView(camera, profile, env.center, home);
@@ -258,6 +271,7 @@ export function mountCircuit(entry) {
   const ease = (x) => (x < 0.5 ? 4 * x * x * x : 1 - Math.pow(-2 * x + 2, 3) / 2);
   function flyTo(pos, target, dur = 1.6) {
     exitSeatCam();
+    exitRaceCam(true);
     if (reducedMotion) {
       fly = null;
       camera.position.copy(pos);
@@ -349,6 +363,7 @@ export function mountCircuit(entry) {
       const visible = s !== hideStand;
       for (const m of s.roofMeshes) m.visible = visible;
     }
+    entry.crowd?.syncSeatMode(state.stand, state.mode === 'seats' && !seatCam);
   }
   function enterSeatCam(eye) {
     seatCam = { eye: eye.clone(), fov: camera.fov };
@@ -367,6 +382,7 @@ export function mountCircuit(entry) {
     camera.fov = seatCam.fov;
     camera.updateProjectionMatrix();
     seatCam = null;
+    entry.crowd?.syncSeatView?.(null, null);
     applyViewOffset();
     delete document.body.dataset.seatcam;
     syncRoofVisibility();
@@ -518,6 +534,69 @@ export function mountCircuit(entry) {
     const v = lm.view || [-230, 150, 260];
     flyTo(t.clone().add(new THREE.Vector3(v[0], v[1], v[2])), t, 1.8);
   }
+  // 浮动检票口卡片：点击任意检票口浮标时展示可由此门前往的看台列表
+  let activeGate = null;
+  const gateCard = document.createElement('div');
+  gateCard.id = 'gateCard';
+  gateCard.className = 'glass hidden';
+  document.body.appendChild(gateCard);
+  function closeGateCard() {
+    activeGate = null;
+    gateCard.classList.add('hidden');
+  }
+  function renderGateCard() {
+    if (!activeGate) { gateCard.classList.add('hidden'); return; }
+    const gt = activeGate;
+    const cls = gt.type === 'transit' ? 'transit' : gt.type === 'main' ? 'main' : gt.type === 'vip' ? 'vip' : '';
+    const icon = gt.type === 'transit' ? 'M' : gt.type === 'vip' ? 'V' : 'G';
+    const entries = gt.standEntries || [];
+    const chips = entries.length
+      ? entries.map((se) => `<button class="gc-chip" data-stand-id="${se.id}"><em style="background:${se.color}">${se.code}</em><span>${isEn() ? (se.nameEn || se.name) : se.name}</span></button>`).join('')
+      : `<p class="gc-empty">${tr('此节点用于交通接驳入场', 'Transit access point')}</p>`;
+    gateCard.innerHTML = `<div class="gc-head ${cls}">
+        <i>${icon}</i>
+        <b>${L(gt, 'name')}</b>
+        <button class="gc-close" aria-label="${tr('关闭', 'Close')}">×</button>
+      </div>
+      ${gt.tip || gt.tipEn ? `<p class="gc-tip">${L(gt, 'tip')}</p>` : ''}
+      <div class="gc-title">${tr('可由此门前往的看台', 'Grandstands via this gate')}</div>
+      <div class="gc-stands">${chips}</div>`;
+    gateCard.classList.remove('hidden');
+  }
+  function openGateCard(gt) {
+    activeGate = gt;
+    if (state.mode !== 'overview') {
+      clearHover();
+      state.mode = 'overview';
+      state.stand = null;
+      renderDetail();
+      syncList();
+    }
+    const target = gt.pos.clone();
+    flyTo(target.clone().add(new THREE.Vector3(-42, 34, 48)), target.clone().add(new THREE.Vector3(0, 3, 0)), 1.4);
+    renderGateCard();
+  }
+  gateCard.addEventListener('click', (e) => {
+    if (e.target.closest('.gc-close')) { closeGateCard(); return; }
+    const btn = e.target.closest('[data-stand-id]');
+    if (btn) {
+      const id = btn.dataset.standId;
+      closeGateCard();
+      if (standById[id]) selectStand(id);
+    }
+  }, { signal });
+
+  // 入场检票口与地铁/接驳枢纽标签（点击飞至对应广场并显示可达看台）
+  (entry.venueGates?.gates || []).forEach((gt) => {
+    const el = document.createElement('div');
+    const cls = gt.type === 'transit' ? 'transit' : gt.type === 'main' ? 'main' : gt.type === 'vip' ? 'vip' : '';
+    const icon = gt.type === 'transit' ? 'M' : gt.type === 'vip' ? 'V' : 'G';
+    el.className = `gate-pin glass off ${cls}`;
+    el.innerHTML = `<i>${icon}</i><b>${L(gt, 'name')}</b>`;
+    el.onclick = () => openGateCard(gt);
+    labelsEl.appendChild(el);
+    labels.push({ el, pos: gt.pos.clone().add(new THREE.Vector3(0, 10, 0)), kind: 'gate', gate: gt, ax: -0.5, ay: -1, dy: -6 });
+  });
   // 票区标签（进入选座后显示；只有一个票区的看台不重复标注）
   stands.forEach((s) => s.blocks && new Set(s.blocks.map((b) => b.zone)).size > 1 && (s.sectionBlocks ?? s.blocks).forEach((b) => {
     const el = document.createElement('div');
@@ -544,19 +623,50 @@ export function mountCircuit(entry) {
     const groundY = built.groundAt?.(camera.position.x, camera.position.z) ?? 0;
     const low = camera.position.y - groundY < 40; // 贴近地面时只保留近处的标签
     const homeDist = HOME.pos.distanceTo(HOME.target); // 全景镜头的距离：手机竖屏的全景比桌面远得多，标签的显示范围随它放宽
-    for (const l of labels) {
-      _v.copy(l.pos).project(camera);
-      let show = _v.z < 1 && Math.abs(_v.x) < 1.1 && Math.abs(_v.y) < 1.1;
-      if (show && low && l.kind !== 'block' && l.kind !== 'landmark') show = camera.position.distanceTo(l.pos) < (l.kind === 'stand' ? 450 : 220);
-      if (l.kind === 'stand') show &&= state.mode !== 'seats' && !(state.mode === 'stand' && state.stand.spec.id === l.id);
-      else if (l.kind === 'block') show &&= state.mode === 'seats' && state.stand.spec.id === l.id && camera.position.distanceTo(l.pos) < 330 && camera.position.y > l.pos.y;
-      else if (l.kind === 'landmark') show &&= state.mode !== 'seats' && dist < Math.max(4200, homeDist * 1.3) && !(low && camera.position.distanceTo(l.pos) > 900);
-      else show &&= state.mode === 'overview' ? dist < Math.max(mobile ? 0 : 3200, homeDist * 1.15) : state.mode === 'stand';
-      l.el.classList.toggle('off', !show);
-      if (!show) continue;
-      const x = (_v.x * 0.5 + 0.5) * w, y = (-_v.y * 0.5 + 0.5) * h + l.dy;
-      l.el.style.transform = `translate(${x.toFixed(1)}px,${y.toFixed(1)}px) translate(${l.ax * 100}%,${l.ay * 100}%)`;
-      if (l.kind === 'stand') l.el.classList.toggle('hot', state.hoverStand === l.id);
+    const placedBoxes = [];
+    const checkOverlap = (x, y, bw, bh, add) => {
+      const l = x - bw * 0.5, r = x + bw * 0.5, t = y - bh, b = y;
+      for (let i = 0; i < placedBoxes.length; i++) {
+        const bx = placedBoxes[i];
+        if (l < bx.r && r > bx.l && t < bx.b && b > bx.t) return true;
+      }
+      if (add) placedBoxes.push({ l, r, t, b });
+      return false;
+    };
+    const isPriority = (k) => k === 'stand' || k === 'block';
+    for (const pass of [0, 1]) {
+      for (const l of labels) {
+        if ((pass === 0) !== isPriority(l.kind)) continue;
+        _v.copy(l.pos).project(camera);
+        let show = _v.z < 1 && Math.abs(_v.x) < 1.1 && Math.abs(_v.y) < 1.1;
+        if (show && low && l.kind !== 'block' && l.kind !== 'landmark') show = camera.position.distanceTo(l.pos) < (l.kind === 'stand' ? 450 : 220);
+        if (l.kind === 'stand') show &&= state.mode !== 'seats' && !(state.mode === 'stand' && state.stand.spec.id === l.id);
+        else if (l.kind === 'block') show &&= state.mode === 'seats' && state.stand.spec.id === l.id && camera.position.distanceTo(l.pos) < 330 && camera.position.y > l.pos.y;
+        else if (l.kind === 'landmark') show &&= state.mode !== 'seats' && dist < Math.max(4200, homeDist * 1.3) && !(low && camera.position.distanceTo(l.pos) > 900);
+        else if (l.kind === 'gate') show &&= state.mode !== 'seats' && dist < Math.max(2400, homeDist * 1.1) && !(low && camera.position.distanceTo(l.pos) > 700);
+        else show &&= state.mode === 'overview' ? dist < Math.max(mobile ? 0 : 3200, homeDist * 1.15) : state.mode === 'stand';
+        if (show) {
+          const x = (_v.x * 0.5 + 0.5) * w, y = (-_v.y * 0.5 + 0.5) * h + l.dy;
+          if (l.kind === 'stand') {
+            if (state.hoverStand !== l.id && ((x > w * 0.3 && x < w * 0.7 && y > h - 108) || checkOverlap(x, y, 86, 26, false))) show = false;
+            else checkOverlap(x, y, 86, 26, true);
+          } else if (l.kind === 'landmark') {
+            if (checkOverlap(x, y, 84, 24, false)) show = false;
+            else checkOverlap(x, y, 84, 24, true);
+          } else if (l.kind === 'gate') {
+            if (y < 28 || y > h - 108 || checkOverlap(x, y, 88, 22, false)) show = false;
+            else checkOverlap(x, y, 88, 22, true);
+          } else if (l.kind === 'turn') {
+            if (y < 28 || y > h - 98 || checkOverlap(x, y + 10, 22, 20, false)) show = false;
+            else checkOverlap(x, y + 10, 22, 20, true);
+          }
+          if (show) {
+            l.el.style.transform = `translate(${x.toFixed(1)}px,${y.toFixed(1)}px) translate(${l.ax * 100}%,${l.ay * 100}%)`;
+            if (l.kind === 'stand') l.el.classList.toggle('hot', state.hoverStand === l.id);
+          }
+        }
+        l.el.classList.toggle('off', !show);
+      }
     }
   }
 
@@ -564,6 +674,7 @@ export function mountCircuit(entry) {
   const standPanel = mountStandPanel($('#detail'), {
     circuit, fmtPrice, passLong, seatName, isMobile, maxSeats: MAX_SEATS, signal,
     onAction: handleStandPanelAction,
+    getArrivalInfo: (s) => entry.venueGates?.getArrivalInfo?.(s) ?? null,
   });
   const renderDetail = () => standPanel.render(state.stand, state.mode, state.selected, Boolean(seatCam && seatNow?.idx == null));
 
@@ -626,14 +737,18 @@ export function mountCircuit(entry) {
   }
   function selectStand(id) {
     clearHover();
+    closeGateCard();
     state.stand = standById[id];
     state.mode = 'stand';
     const v = viewFor(state.stand, 'stand');
     flyTo(v.pos, v.target);
     renderDetail(); syncList();
+    const sc = $('#detail .d-scroll');
+    if (sc) sc.scrollTop = 0;
   }
   function enterSeats() {
     if (!state.stand?.mesh) return;
+    closeGateCard();
     state.mode = 'seats';
     const v = viewFor(state.stand, 'seats');
     flyTo(v.pos, v.target, 1.3);
@@ -641,6 +756,7 @@ export function mountCircuit(entry) {
   }
   function goHome() {
     clearHover();
+    closeGateCard();
     updateHome();
     state.mode = 'overview';
     state.stand = null;
@@ -697,7 +813,9 @@ export function mountCircuit(entry) {
     const dir = seatFacing(s, idx).clone().multiplyScalar(14).add(new THREE.Vector3(0, -2.85, 0)).normalize();
     flyTo(eye, eye.clone().addScaledVector(dir, SEAT_LOOK), 1.4);
     enterSeatCam(eye);
-    seatNow = { s, idx }; renderSeatBar();
+    seatNow = { s, idx };
+    entry.crowd?.syncSeatView?.(s, idx);
+    renderSeatBar();
     toast(isMobile() ? tr('拖动环顾 · ± 变焦', 'Drag to look · ± to zoom') : tr('拖动环顾 · 滚轮变焦', 'Drag to look · scroll to zoom'));
   }
 
@@ -707,10 +825,30 @@ export function mountCircuit(entry) {
   const tooltip = $('#tooltip');
   let pointer = null, down = null, lastClick = 0, lastKey = '';
   let lastInteraction = 0, pickDirty = false, pointerButtons = 0;
+  let lookDrag = null;
   canvas.addEventListener('pointermove', (e) => {
     pointer = { x: e.clientX, y: e.clientY, type: e.pointerType };
     pointerButtons = e.buttons;
     lastInteraction = performance.now();
+    if (lookDrag && e.pointerId === lookDrag.id) {
+      const dx = e.clientX - lookDrag.x;
+      const dy = e.clientY - lookDrag.y;
+      lookDrag.x = e.clientX;
+      lookDrag.y = e.clientY;
+      lookYaw -= dx * 0.0055;
+      lookPitch += dy * 0.004;
+      if (camMode === 'chase') {
+        lookYaw = Math.atan2(Math.sin(lookYaw), Math.cos(lookYaw));
+        lookPitch = THREE.MathUtils.clamp(lookPitch, -0.14, 0.42);
+      } else if (camMode === 'cockpit') {
+        lookYaw = THREE.MathUtils.clamp(lookYaw, -1.30, 1.30);
+        lookPitch = THREE.MathUtils.clamp(lookPitch, -0.22, 0.28);
+      } else if (camMode === 'tcam') {
+        lookYaw = THREE.MathUtils.clamp(lookYaw, -1.90, 1.90);
+        lookPitch = THREE.MathUtils.clamp(lookPitch, -0.25, 0.25);
+      }
+      return;
+    }
     if (!e.buttons) pickDirty = true;
   }, { signal });
   canvas.addEventListener('pointerleave', () => { pointer = null; pointerButtons = 0; pickDirty = false; clearHover(); state.hoverStand = null; }, { signal });
@@ -718,14 +856,29 @@ export function mountCircuit(entry) {
     down = { x: e.clientX, y: e.clientY, b: e.button };
     pointerButtons = e.buttons || 1;
     lastInteraction = performance.now();
+    if (camMode === 'chase' || camMode === 'cockpit' || camMode === 'tcam') {
+      lookDrag = { id: e.pointerId, x: e.clientX, y: e.clientY };
+      canvas.setPointerCapture?.(e.pointerId);
+    }
     fadeHintSoon();
   }, { signal });
-  canvas.addEventListener('pointercancel', () => { pointerButtons = 0; pickDirty = true; lastInteraction = performance.now(); }, { signal });
+  canvas.addEventListener('pointercancel', () => { pointerButtons = 0; lookDrag = null; pickDirty = true; lastInteraction = performance.now(); }, { signal });
+  canvas.addEventListener('dblclick', () => {
+    if (camMode === 'chase' || camMode === 'cockpit' || camMode === 'tcam') {
+      lookYaw = 0;
+      lookPitch = 0;
+    }
+  }, { signal });
   canvas.addEventListener('wheel', () => { lastInteraction = performance.now(); fadeHintSoon(); }, { passive: true, signal });
   canvas.addEventListener('pointerup', (e) => {
     pointerButtons = e.buttons || 0;
+    if (lookDrag && e.pointerId === lookDrag.id) {
+      lookDrag = null;
+      canvas.releasePointerCapture?.(e.pointerId);
+    }
     pickDirty = true;
     lastInteraction = performance.now();
+    if (camMode !== 'free') return;
     if (!down || down.b !== 0 || Math.hypot(e.clientX - down.x, e.clientY - down.y) > 8) return;
     pick(e.clientX, e.clientY, e.pointerType);
     if (state.mode === 'seats' && state.hoverSeat >= 0) {
@@ -778,12 +931,371 @@ export function mountCircuit(entry) {
     const len = THREE.MathUtils.clamp(dir.length() * k, controls.minDistance, controls.maxDistance);
     flyTo(controls.target.clone().add(dir.setLength(len)), controls.target, 0.45);
   }
+  // ───────────────────────── 跟车 / 驾驶舱 / 车载 T-Cam / 电视转播视角 ─────────────────────────
+  const driver = createDriver(scene);
+  const CAM_MODES = ['free', 'chase', 'cockpit', 'tcam', 'tv'];
+  let camMode = 'free';
+  let camSnap = false;
+  let chaseYaw = 0;
+  let chasePitch = 0;
+  let lookYaw = 0;
+  let lookPitch = 0;
+  let followIdx = 0;
+  let camPrevFov = camera.fov;
+  let tvTimer = 0;
+  let tvShotPos = new THREE.Vector3();
+  const _chasePos = new THREE.Vector3();
+  const _chaseLook = new THREE.Vector3();
+  const _chaseDir = new THREE.Vector3(0, 0, 1);
+  const _carRight = new THREE.Vector3();
+  const _carUp = new THREE.Vector3();
+  const _carFwd = new THREE.Vector3();
+  const _worldUp = new THREE.Vector3(0, 1, 0);
+  const _tcamMat = new THREE.Matrix4();
+  const _cockpitUp = new THREE.Vector3();
+  const _localLook = new THREE.Vector3();
+
+  const camModeBtn = $('#camModeBtn');
+  const camModeLbl = $('#camModeLbl');
+  const raceHud = $('#raceHud');
+  const hudDriverBtn = $('#hudDriverBtn');
+  const driverMenu = $('#driverMenu');
+  const hudBar = $('#hudBar');
+  const hudCode = $('#hudCode');
+  const hudTeam = $('#hudTeam');
+  const hudSpeed = $('#hudSpeed');
+  const hudGear = $('#hudGear');
+  const hudDrs = $('#hudDrs');
+  const hudMode = $('#hudMode');
+
+  function closeDriverMenu() {
+    if (driverMenu) driverMenu.classList.add('hidden');
+    if (hudDriverBtn) hudDriverBtn.setAttribute('aria-expanded', 'false');
+  }
+  function renderDriverMenu() {
+    if (!driverMenu || !cars?.list?.length) return;
+    driverMenu.innerHTML = cars.list.map((c, idx) => {
+      const team = c.team || {};
+      const drv = c.driver || { num: idx + 1, code: 'F1' };
+      const active = idx === (followIdx % cars.list.length) ? ' active' : '';
+      return `<button class="dm-row${active}" role="option" aria-selected="${active ? 'true' : 'false'}" data-driver-idx="${idx}">
+        <i style="background:${team.color || '#e10600'}"></i>
+        <b>#${drv.num} ${drv.code}</b>
+        <span>${isEn() ? (team.name || '') : (team.zh || team.name || '')}</span>
+      </button>`;
+    }).join('');
+  }
+  function toggleDriverMenu() {
+    if (!driverMenu) return;
+    const willOpen = driverMenu.classList.contains('hidden');
+    if (willOpen) {
+      renderDriverMenu();
+      driverMenu.classList.remove('hidden');
+      if (hudDriverBtn) hudDriverBtn.setAttribute('aria-expanded', 'true');
+    } else {
+      closeDriverMenu();
+    }
+  }
+  if (hudDriverBtn) {
+    hudDriverBtn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      toggleDriverMenu();
+    }, { signal });
+  }
+  if (driverMenu) {
+    driverMenu.addEventListener('click', (e) => {
+      const btn = e.target.closest('[data-driver-idx]');
+      if (!btn || !cars?.list?.length) return;
+      followIdx = Number(btn.dataset.driverIdx) % cars.list.length;
+      camSnap = true;
+      lookYaw = 0;
+      lookPitch = 0;
+      if (camMode === 'tv') pickTvShot(cars.list[followIdx]);
+      updateRaceHud(cars.list[followIdx]);
+      closeDriverMenu();
+    }, { signal });
+  }
+  if (hudMode) {
+    hudMode.addEventListener('click', () => {
+      const followCycle = ['chase', 'cockpit', 'tcam', 'tv'];
+      const cur = followCycle.indexOf(camMode);
+      setCamMode(followCycle[(cur + 1) % followCycle.length]);
+    }, { signal });
+  }
+  document.addEventListener('pointerdown', (e) => {
+    if (!driverMenu || driverMenu.classList.contains('hidden')) return;
+    if (!e.target.closest('#driverMenu') && !e.target.closest('#hudDriverBtn')) {
+      closeDriverMenu();
+    }
+  }, { signal });
+
+  function syncCamModeUI() {
+    document.body.dataset.cammode = camMode;
+    if (raceHud) raceHud.hidden = camMode === 'free';
+    if (camMode === 'free') closeDriverMenu();
+    if (camModeLbl) {
+      const labelMap = {
+        free: tr('跟车', 'Cam'),
+        chase: tr('追尾', 'Chase'),
+        cockpit: tr('驾驶舱', 'Cockpit'),
+        tcam: tr('车载', 'T-Cam'),
+        tv: tr('转播', 'TV'),
+      };
+      camModeLbl.textContent = labelMap[camMode];
+    }
+    if (camModeBtn) {
+      camModeBtn.setAttribute('aria-pressed', String(camMode !== 'free'));
+    }
+    if (hudMode) {
+      hudMode.textContent = camMode === 'tcam' ? 'T-CAM' : camMode.toUpperCase();
+    }
+  }
+
+  function pickTvShot(car) {
+    const idx = track.nearest(car.pos.x, car.pos.z);
+    const ds = track.total / track.N;
+    for (const fwdDist of [95, 130, 65, 165]) {
+      const ahead = (idx + Math.round(fwdDist / ds)) % track.N;
+      if (track.skipScenery?.(ahead)) continue;
+      const p = track.pts[ahead];
+      const n = track.nor[ahead];
+      for (const sideBase of [1, -1]) {
+        const side = (track.pitLeft && track.pitZone(ahead)) ? -1 : sideBase;
+        const off = (track.widthAt(ahead) + (side > 0 ? track.gwL[ahead] : track.gwR[ahead]) + 8.5) * side;
+        const x = p.x + n.x * off;
+        const z = p.z + n.z * off;
+        const insideStand = stands.some((s) => {
+          const r = (s.radius ?? (s.L ?? 60) * 0.5) + 4;
+          return (s.center.x - x) ** 2 + (s.center.z - z) ** 2 < r * r;
+        });
+        if (!insideStand) {
+          const groundY = built.groundAt?.(x, z) ?? p.y;
+          tvShotPos.set(x, Math.max(groundY, p.y) + 5.2, z);
+          tvTimer = 0;
+          return;
+        }
+      }
+    }
+    const p = track.pts[(idx + Math.round(95 / ds)) % track.N];
+    const n = track.nor[(idx + Math.round(95 / ds)) % track.N];
+    const x = p.x + n.x * (track.widthAt(idx) + 9);
+    const z = p.z + n.z * (track.widthAt(idx) + 9);
+    const groundY = built.groundAt?.(x, z) ?? p.y;
+    tvShotPos.set(x, Math.max(groundY, p.y) + 6.0, z);
+    tvTimer = 0;
+  }
+
+  function setCamMode(nextMode) {
+    if (!cars?.list?.length) return;
+    if (nextMode === 'free') {
+      exitRaceCam(false);
+      return;
+    }
+    closeGateCard();
+    if (camMode === 'free') {
+      exitSeatCam();
+      clearHover();
+      fly = null;
+      camPrevFov = camera.fov;
+      perf.freeDpr = perf.dpr;
+      perf.slow = perf.fast = 0;
+      controls.enabled = false;
+    }
+    camMode = nextMode;
+    camSnap = true;
+    lookYaw = 0;
+    lookPitch = 0;
+    const car = cars.list[followIdx % cars.list.length];
+    if (camMode === 'tv') pickTvShot(car);
+    if (camMode === 'tcam') {
+      camera.fov = 58;
+      camera.updateProjectionMatrix();
+    } else if (camMode === 'cockpit') {
+      camera.fov = 64;
+      camera.updateProjectionMatrix();
+      toast(tr('拖动画面可左右环顾 · 双击回正', 'Drag to look around · double-click to recenter'));
+    } else if (camMode === 'chase') {
+      toast(tr('拖动画面可左右旋转视角 · 双击回正', 'Drag to rotate view · double-click to recenter'));
+    }
+    syncCamModeUI();
+    updateRaceHud(car);
+  }
+
+  function exitRaceCam(keepControls = false) {
+    if (camMode === 'free') return;
+    camMode = 'free';
+    lookYaw = 0;
+    lookPitch = 0;
+    lookDrag = null;
+    closeDriverMenu();
+    camera.up.set(0, 1, 0);
+    camera.fov = camPrevFov;
+    camera.updateProjectionMatrix();
+    perf.slow = perf.fast = 0;
+    setRenderScale(Math.min(dprCap(), perf.freeDpr));
+    if (!keepControls) controls.enabled = true;
+    limitsDirty = true;
+    lastDist = 0;
+    syncCamModeUI();
+  }
+
+  function updateRaceHud(car) {
+    if (!raceHud || raceHud.hidden || !car) return;
+    const team = car.team || {};
+    const drv = car.driver || { num: 0, code: 'F1' };
+    const code = `#${drv.num} ${drv.code}`;
+    if (hudCode && hudCode.textContent !== code) {
+      hudCode.textContent = code;
+      if (hudBar) hudBar.style.background = team.color || '#e10600';
+    }
+    const name = (isEn() ? team.name : team.zh || team.name) || '';
+    const speed = String(Math.round(car.v * 3.6));
+    const gear = String(car.gear || 1);
+    if (hudTeam && hudTeam.textContent !== name) hudTeam.textContent = name;
+    if (hudSpeed && hudSpeed.textContent !== speed) hudSpeed.textContent = speed;
+    if (hudGear && hudGear.textContent !== gear) hudGear.textContent = gear;
+    if (hudDrs) hudDrs.classList.toggle('on', Boolean(car.drs));
+  }
+
+  function updateRaceCam(dt) {
+    const list = cars?.list;
+    if (!list?.length) return;
+    const car = list[followIdx % list.length];
+    if (!car?.g) return;
+    car.g.updateMatrix();
+    _tcamMat.copy(car.g.matrix);
+    _carRight.setFromMatrixColumn(_tcamMat, 0).normalize();
+    _carUp.setFromMatrixColumn(_tcamMat, 1).normalize();
+    _carFwd.setFromMatrixColumn(_tcamMat, 2).normalize();
+
+    if (camMode === 'chase') {
+      camera.up.set(0, 1, 0);
+      // 追尾镜头锁定固定 FOV=50°，避免入弯减速/出弯加速时投影矩阵逐帧缩放引起的边缘虚化与呼吸感
+      if (Math.abs(camera.fov - 50) > 0.05) {
+        camera.fov = 50;
+        camera.updateProjectionMatrix();
+      }
+      // 按最短角差平滑水平偏航角与俯仰角，并叠加用户左右环绕偏移 lookYaw / lookPitch
+      const tgtYaw = Math.atan2(car.dir.x, car.dir.z);
+      const tgtPitch = THREE.MathUtils.clamp(Math.asin(THREE.MathUtils.clamp(car.dir.y, -0.5, 0.5)), -0.28, 0.28);
+      if (camSnap) {
+        chaseYaw = tgtYaw;
+        chasePitch = tgtPitch;
+      } else {
+        const angDamp = 1 - Math.exp(-dt * 11);
+        chaseYaw += Math.atan2(Math.sin(tgtYaw - chaseYaw), Math.cos(tgtYaw - chaseYaw)) * angDamp;
+        chasePitch += (tgtPitch - chasePitch) * angDamp;
+      }
+      const effYaw = chaseYaw + lookYaw;
+      const effPitch = THREE.MathUtils.clamp(chasePitch + lookPitch, -0.35, 0.55);
+      const cp = Math.cos(effPitch);
+      _chaseDir.set(Math.sin(effYaw) * cp, Math.sin(effPitch), Math.cos(effYaw) * cp);
+      const chaseDist = track.runoff ? 7.8 : 7.2;
+      const chaseH = 2.65 + Math.max(0, lookPitch) * 2.2;
+      _chasePos.copy(car.pos).addScaledVector(_chaseDir, -chaseDist).addScaledVector(_worldUp, chaseH);
+      const minG = built.groundAt?.(_chasePos.x, _chasePos.z);
+      if (minG !== undefined && minG < car.pos.y + 1.2) {
+        _chasePos.y = Math.max(_chasePos.y, minG + 1.15);
+      }
+      // 环绕侧看/前看时自动把镜头目标收回到车身中心，确保赛车始终居中
+      const orbitBlend = Math.min(1, Math.abs(lookYaw) / 0.65);
+      _chaseLook.copy(car.pos).addScaledVector(_chaseDir, THREE.MathUtils.lerp(8.0, 0.0, orbitBlend))
+        .addScaledVector(_worldUp, THREE.MathUtils.lerp(-0.55, 0.45, orbitBlend));
+      camera.position.copy(_chasePos);
+      controls.target.copy(_chaseLook);
+      camera.lookAt(_chaseLook);
+      camSnap = false;
+    } else if (camMode === 'cockpit') {
+      if (Math.abs(camera.fov - 64) > 0.05) {
+        camera.fov = 64;
+        camera.updateProjectionMatrix();
+      }
+      const eye = cars.getAnchors().cockpitEye;
+      _chasePos.set(eye[0], eye[1], eye[2]).applyMatrix4(_tcamMat);
+      const cp = Math.cos(lookPitch);
+      _localLook.set(
+        eye[0] + Math.sin(lookYaw) * cp * 18.0,
+        eye[1] + (Math.sin(lookPitch) - 0.08) * 18.0,
+        eye[2] + Math.cos(lookYaw) * cp * 18.0,
+      ).applyMatrix4(_tcamMat);
+      _cockpitUp.copy(_worldUp).lerp(_carUp, 0.35).normalize();
+      camera.up.copy(_cockpitUp);
+      camera.position.copy(_chasePos);
+      controls.target.copy(_localLook);
+      camera.lookAt(_localLook);
+      camSnap = false;
+    } else if (camMode === 'tcam') {
+      camera.up.copy(_carUp);
+      const cp = Math.cos(lookPitch);
+      _chasePos.set(0.0, 1.18, -0.35).applyMatrix4(_tcamMat);
+      _chaseLook.set(
+        Math.sin(lookYaw) * cp * 16.0,
+        0.92 + Math.sin(lookPitch) * 16.0,
+        Math.cos(lookYaw) * cp * 16.0,
+      ).applyMatrix4(_tcamMat);
+      camera.position.copy(_chasePos);
+      controls.target.copy(_chaseLook);
+      camera.lookAt(_chaseLook);
+    } else if (camMode === 'tv') {
+      camera.up.set(0, 1, 0);
+      tvTimer += dt;
+      const d = camera.position.distanceTo(car.pos);
+      if (tvTimer > 5.5 || d > 260) pickTvShot(car);
+      camera.position.copy(tvShotPos);
+      const wantFov = THREE.MathUtils.clamp(42 - d * 0.11, 22, 36);
+      if (Math.abs(camera.fov - wantFov) > 0.1) {
+        camera.fov = THREE.MathUtils.lerp(camera.fov, wantFov, Math.min(1, dt * 5));
+        camera.updateProjectionMatrix();
+      }
+      controls.target.copy(car.pos).addScaledVector(_carUp, 0.8);
+      camera.lookAt(controls.target);
+    }
+    updateRaceHud(car);
+  }
+
+  if (camModeBtn) {
+    camModeBtn.addEventListener('click', () => {
+      const next = CAM_MODES[(CAM_MODES.indexOf(camMode) + 1) % CAM_MODES.length];
+      setCamMode(next);
+    }, { signal });
+  }
+  const hudPrev = $('#hudPrev');
+  const hudNext = $('#hudNext');
+  const hudExit = $('#hudExit');
+  if (hudPrev) hudPrev.addEventListener('click', () => {
+    if (!cars?.list?.length) return;
+    followIdx = (followIdx - 1 + cars.list.length) % cars.list.length;
+    camSnap = true;
+    lookYaw = 0; lookPitch = 0;
+    if (camMode === 'tv') pickTvShot(cars.list[followIdx]);
+    updateRaceHud(cars.list[followIdx]);
+    renderDriverMenu();
+  }, { signal });
+  if (hudNext) hudNext.addEventListener('click', () => {
+    if (!cars?.list?.length) return;
+    followIdx = (followIdx + 1) % cars.list.length;
+    camSnap = true;
+    lookYaw = 0; lookPitch = 0;
+    if (camMode === 'tv') pickTvShot(cars.list[followIdx]);
+    updateRaceHud(cars.list[followIdx]);
+    renderDriverMenu();
+  }, { signal });
+  if (hudExit) hudExit.addEventListener('click', () => exitRaceCam(false), { signal });
+  syncCamModeUI();
+
   $('#zoomIn').onclick = () => dolly(0.62);
   $('#zoomOut').onclick = () => dolly(1.6);
   $('#home').onclick = goHome;
   addEventListener('keydown', (e) => {
+    if ((e.key === 'r' || e.key === 'R') && (camMode === 'chase' || camMode === 'cockpit' || camMode === 'tcam')) {
+      lookYaw = 0; lookPitch = 0;
+      return;
+    }
     if (e.key !== 'Escape') return;
-    if (state.mode === 'seats') selectStand(state.stand.spec.id);
+    if (driverMenu && !driverMenu.classList.contains('hidden')) closeDriverMenu();
+    else if (activeGate) closeGateCard();
+    else if (camMode !== 'free') exitRaceCam(false);
+    else if (state.mode === 'seats') selectStand(state.stand.spec.id);
     else if (state.mode === 'stand') goHome();
   }, { signal });
 
@@ -821,7 +1333,7 @@ export function mountCircuit(entry) {
 
   // ── 运行时的性能控制 ──
   let prevCap = dprCap();
-  const perf = { ema: 16.6, dpr: prevCap, slow: 0, fast: 0, frame: 0, lastShadow: -99, warmup: 2.0 };
+  const perf = { ema: 16.6, dpr: prevCap, freeDpr: prevCap, slow: 0, fast: 0, frame: 0, lastShadow: -99, warmup: 2.0 };
   const lastCam = new THREE.Vector3(), lastTgt = new THREE.Vector3();
   let camMoved = true;
 
@@ -836,9 +1348,11 @@ export function mountCircuit(entry) {
     renderer.setSize(w, h, false);
     composerDirty = true;
     camera.aspect = w / h;
-    const seatFov = seatCam ? camera.fov : null;
+    const currentFov = camera.fov;
     updateHome();
-    if (seatCam) { seatCam.fov = camera.fov; camera.fov = seatFov; }
+    if (seatCam) seatCam.fov = camera.fov;
+    if (camMode !== 'free') camPrevFov = camera.fov;
+    if (seatCam || camMode !== 'free') camera.fov = currentFov;
     applyViewOffset();
     camera.updateProjectionMatrix();
     if (mapCamera) limitsDirty = true;
@@ -847,16 +1361,25 @@ export function mountCircuit(entry) {
   resize();
 
   const clock = new THREE.Clock();
-  /** 自适应画质：持续掉帧时降低像素比（不低于 1x），稳定流畅再升回；兼容 60Hz/120Hz+ 屏幕 */
+  function setRenderScale(next) {
+    if (next === perf.dpr) return;
+    perf.dpr = next;
+    perf.slow = perf.fast = 0;
+    renderer.setPixelRatio(next);
+    composerDirty = true;
+  }
+  /** 持续掉帧才调整渲染分辨率，避免过弯时因单帧波动反复重设画布。 */
   function governor(dt) {
     if (perf.warmup > 0) { perf.warmup = Math.max(0, perf.warmup - dt); return; }
     perf.ema = perf.ema * 0.95 + dt * 1000 * 0.05;
-    if (perf.ema > 34) { perf.slow += dt; perf.fast = 0; } else if (perf.ema < 20) { perf.fast += dt; perf.slow = 0; } else { perf.slow = perf.fast = 0; }
-    const cap = dprCap(), floor = Math.min(cap, 1);
+    const racing = camMode !== 'free';
+    perf.slow = perf.ema > (racing ? 24 : 34) ? perf.slow + dt : 0;
+    perf.fast = perf.ema < (racing ? 17 : 20) ? perf.fast + dt : 0;
+    const cap = dprCap(), floor = Math.min(cap, racing ? 0.75 : 1);
     let next = perf.dpr;
-    if (perf.slow > 2.5 && perf.dpr > floor) next = Math.max(floor, Math.round((perf.dpr - 0.25) * 20) / 20);
+    if (perf.slow > (racing ? 1.5 : 2.5) && perf.dpr > floor) next = Math.max(floor, Math.round((perf.dpr - 0.25) * 20) / 20);
     if (perf.fast > 3.0 && perf.dpr < cap) next = Math.min(cap, Math.round((perf.dpr + 0.25) * 20) / 20);
-    if (next !== perf.dpr) { perf.dpr = next; perf.slow = perf.fast = 0; resize(); }
+    setRenderScale(next);
   }
   let skip = false, frameId = 0;
   function frame() {
@@ -864,11 +1387,11 @@ export function mountCircuit(entry) {
     const elapsed = clock.getDelta();
     const dt = Math.min(elapsed, 0.05);
     // 画面静止时降到约 30 帧/秒（赛道上的赛车仍在动），节省一半的显卡开销
-    const busy = fly || camMoved || weather.transitioning || performance.now() - lastInteraction < 1500;
-    if (busy && !fly) governor(dt); // 避开开场/切角飞行，用真实交互帧间隔判断是否掉帧
+    const busy = camMode !== 'free' || fly || camMoved || weather.transitioning || performance.now() - lastInteraction < 1500;
+    if (busy && !fly) governor(dt);
     skip = !busy && !skip;
     if (skip) { perfClock.dt += dt; return; }
-    const step = Math.min(dt + perfClock.dt, 0.1); perfClock.dt = 0;
+    const step = Math.min(dt + perfClock.dt, 0.05); perfClock.dt = 0;
     tick(step, elapsed);
   }
   const perfClock = { dt: 0 };
@@ -876,7 +1399,11 @@ export function mountCircuit(entry) {
     perf.frame++;
     const ws = weather.step(visualDt);
     if (ws.changed) applyWeatherNow();
-    if (fly) {
+    // 先更新赛车物理与变换矩阵，再驱动追尾 / 驾驶舱 / T-Cam / 转播镜头，避免 1 帧相位滞后导致的抖动
+    cars.update(dt);
+    if (camMode !== 'free') {
+      updateRaceCam(dt);
+    } else if (fly) {
       const progress = THREE.MathUtils.clamp((performance.now() - fly.started) / fly.duration, 0, 1);
       const e = ease(progress);
       camera.position.lerpVectors(fly.p0, fly.p1, e);
@@ -896,30 +1423,34 @@ export function mountCircuit(entry) {
     }
     camMoved = camera.position.distanceToSquared(lastCam) > 1e-4 || controls.target.distanceToSquared(lastTgt) > 1e-4;
     lastCam.copy(camera.position); lastTgt.copy(controls.target);
-    // 近裁剪面随镜头距离变化：近看时 0.3 m，远看时放宽，保证深度精度
-    const near = THREE.MathUtils.clamp(Math.min(dist, camera.position.y) * 0.02, 0.3, 30);
+    // 近裁剪面随镜头距离变化：驾驶舱锁 0.08 m 防止裁剪方向盘与 Halo，近看时 0.3 m，远看时放宽
+    const near = camMode === 'cockpit' ? 0.08 : THREE.MathUtils.clamp(Math.min(dist, camera.position.y) * 0.02, 0.3, 30);
     if (Math.abs(camera.near - near) / near > 0.15) { camera.near = near; camera.updateProjectionMatrix(); }
-    const shadowMoved = fitShadow(env, controls.target, dist, camera.position);
-    // 阴影：夜间减弱且变化不明显，拉长重绘间隔；日间跨阈值或按固定帧间隔更新
-    const shadowInterval = state.t > 0.8 ? (camMoved ? 14 : 24) : (camMoved ? 10 : 18);
+    const racing = camMode !== 'free';
+    const detailedDriver = driver.update(dt, cars, camera, camMode, followIdx);
+    cars.cullCars(camera, detailedDriver);
+    const shadowMoved = fitShadow(env, controls.target, dist, camera.position, false, racing ? 85 : 0);
+    // 跟车视角锁定阴影视锥并按光空间纹素对齐，避免静态阴影每帧重绘与爬行闪动（赛车自带接触阴影）
+    const shadowInterval = racing ? 18 : (state.t > 0.8 ? (camMoved ? 14 : 24) : (camMoved ? 10 : 18));
     if (shadowMoved || perf.frame - perf.lastShadow >= shadowInterval) { renderer.shadowMap.needsUpdate = true; perf.lastShadow = perf.frame; }
-    // 看台细节层级：镜头离看台较远时用座面条带代替逐个座位
-    for (const s of stands) {
-      if (!s.carpet) continue;
-      const near = camera.position.distanceTo(s.center) < (MOBILE ? 170 : 220) + s.L * 0.35 || state.stand === s;
-      s.mesh.visible = near; s.carpet.visible = !near;
+    entry.updateSeats(camera, state.stand, racing);
+    if (!racing && pointer && !fly && !pointerButtons && (pickDirty || camMoved)) {
+      pickDirty = false;
+      pick(pointer.x, pointer.y, pointer.type);
     }
-    if (camMoved && pointer && !pointerButtons) pickDirty = true;
-    if (pickDirty && pointer && !fly && !pointerButtons) { pickDirty = false; pick(pointer.x, pointer.y, pointer.type); }
     env.update?.(dt);
     entry.rain?.update(camera, controls.target);
-    cars.update(dt);
     entry.screens?.update(dt, cars.list);
     entry.trackside?.update(dt);
-    engineAudio.update(dt, camera, cars.list, WEATHER.rain.value);
+    entry.crowd?.update(dt);
+    entry.crowd.updateLOD(camera, state.stand, racing);
+    entry.atmosphere?.update(dt);
+    entry.venueGates?.update?.(dt);
+    entry.paddockDecor?.update?.(dt);
+    engineAudio.update(dt, camera, cars.list, WEATHER.rain.value, stands);
     built.update?.(dt, camera); // 赛道自己的逐帧更新（上海：卡丁车、车库内部细节）
     renderActive();
-    updateLabels();
+    if (!racing) updateLabels();
     mm.update(controls.target, camera.position);
 
   }
@@ -959,11 +1490,12 @@ export function mountCircuit(entry) {
     onLang(() => { if (sat.on) credit.textContent = tr('影像 © ', 'Imagery © ') + SAT_CREDIT; }, { signal });
   }
   onLang(() => {
-    renderList(); renderDetail(); syncList(); renderSeatBar(); renderWeatherUI();
+    renderList(); renderDetail(); syncList(); renderSeatBar(); renderWeatherUI(); syncCamModeUI(); renderGateCard(); renderDriverMenu();
     labels.forEach((l) => {
       if (l.kind === 'stand') l.el.innerHTML = standLabel(standById[l.id]);
       else if (l.kind === 'block') l.el.textContent = L(standById[l.id].spec.zones[l.zone], 'name');
       else if (l.kind === 'landmark') l.el.innerHTML = `<i></i><b>${L(l.lm, 'name')}</b>`;
+      else if (l.kind === 'gate') l.el.innerHTML = `<i>${l.gate.type === 'transit' ? 'M' : l.gate.type === 'vip' ? 'V' : 'G'}</i><b>${L(l.gate, 'name')}</b>`;
     });
     const svg = $('#minimap svg'); if (svg) svg.setAttribute('aria-label', tr('赛道小地图', 'Track map'));
     $('#minimap').querySelectorAll('.mm-stand').forEach((g) => { const ti = g.querySelector('title'); if (ti) ti.textContent = L(standById[g.dataset.id].spec, 'name'); });
@@ -976,7 +1508,14 @@ export function mountCircuit(entry) {
     const t = controls.target.clone().setY(0);
     flyTo(t.clone().add(new THREE.Vector3(-500, 6000, 0)), t, 1.7);
   }
-  window.__app = { state, camera, controls, scene, renderer, stands, selectStand, enterSeats, goHome, setNight, setTimeMode, toggleSeat, seatView, track, dolly, liftOff, get seatCam() { return seatCam; }, perf };
+  window.__app = {
+    state, camera, controls, scene, renderer, stands, selectStand, enterSeats, goHome,
+    setNight, setTimeMode, toggleSeat, seatView, track, dolly, liftOff,
+    setCamMode, exitRaceCam, setFollowIdx: (i) => { followIdx = ((i % cars.list.length) + cars.list.length) % cars.list.length; },
+    venueGates: entry.venueGates,
+    zoneAds: entry.zoneAds,
+    get seatCam() { return seatCam; }, perf,
+  };
 
   function resume() {
     if (frameId) return;
@@ -1001,6 +1540,7 @@ export function mountCircuit(entry) {
     },
     dispose() {
       pause();
+      exitRaceCam(false);
       closeDrawers();
       clearHover();
       const seats = [...state.selected.values()];
@@ -1009,8 +1549,10 @@ export function mountCircuit(entry) {
       exitSeatCam();
       listeners.abort();
       weatherPanel.close();
+      driver.dispose();
       controls.dispose();
       seatBar.remove();
+      gateCard.remove();
       if (sat.on) void sat.set(false);
       $('#toast').classList.remove('on');
     },

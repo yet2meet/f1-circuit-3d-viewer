@@ -22,6 +22,11 @@ export function createEngineAudio() {
   let rainGain = null;
   let rainFilter = null;
   let rainNoise = null;
+  let crowdGain = null;
+  let crowdFilter = null;
+  let crowdNoise = null;
+  let popBuffer = null;
+  let lastPopTime = 0;
   let voices = [];
   let loadPromise = null;
   let enabled = false;
@@ -71,6 +76,44 @@ export function createEngineAudio() {
     rainFilter.connect(rainGain);
     rainGain.connect(master);
     rainNoise.start();
+
+    // 看台观众氛围底噪（温暖滤波粉噪 + 缓慢起伏，靠近看台或赛车飞掠时自然增强）
+    const cLen = ctx.sampleRate * 3;
+    const cBuf = ctx.createBuffer(1, cLen, ctx.sampleRate);
+    const cCh = cBuf.getChannelData(0);
+    let cb0 = 0, cb1 = 0, cb2 = 0;
+    for (let i = 0; i < cLen; i++) {
+      const w = Math.random() * 2 - 1;
+      cb0 = 0.996 * cb0 + w * 0.038;
+      cb1 = 0.980 * cb1 + w * 0.045;
+      cb2 = 0.920 * cb2 + w * 0.055;
+      const swell = 0.85 + 0.15 * Math.sin((i / ctx.sampleRate) * 1.4);
+      cCh[i] = (cb0 + cb1 + cb2) * 0.34 * swell;
+    }
+    crowdNoise = ctx.createBufferSource();
+    crowdNoise.buffer = cBuf;
+    crowdNoise.loop = true;
+    crowdFilter = ctx.createBiquadFilter();
+    crowdFilter.type = 'bandpass';
+    crowdFilter.frequency.value = 620;
+    crowdFilter.Q.value = 0.55;
+    crowdGain = ctx.createGain();
+    crowdGain.gain.value = 0;
+    crowdNoise.connect(crowdFilter);
+    crowdFilter.connect(crowdGain);
+    crowdGain.connect(master);
+    crowdNoise.start();
+
+    // 排气回火放炮 / 升挡断油爆破声采样（供近距离 Chase / T-Cam 视角增强质感）
+    const pLen = Math.floor(ctx.sampleRate * 0.18);
+    popBuffer = ctx.createBuffer(1, pLen, ctx.sampleRate);
+    const pCh = popBuffer.getChannelData(0);
+    for (let i = 0; i < pLen; i++) {
+      const t = i / pLen;
+      const env = Math.exp(-t * 24) * (1 + 0.65 * Math.sin(t * 95));
+      const crack = Math.sin(i * 0.09) * 0.45 + (Math.random() * 2 - 1) * 0.55;
+      pCh[i] = crack * env * 0.9;
+    }
     return true;
   }
 
@@ -145,11 +188,38 @@ export function createEngineAudio() {
     return loadPromise;
   }
 
+  function triggerExhaustPop(voice, gainLevel, isDownshift) {
+    if (!ctx || !popBuffer || !master || gainLevel < 0.025) return;
+    const now = ctx.currentTime;
+    if (now - lastPopTime < 0.065) return;
+    lastPopTime = now;
+    const src = ctx.createBufferSource();
+    src.buffer = popBuffer;
+    src.playbackRate.value = isDownshift ? (0.85 + Math.random() * 0.35) : (1.18 + Math.random() * 0.25);
+
+    const bp = ctx.createBiquadFilter();
+    bp.type = 'bandpass';
+    bp.frequency.value = isDownshift ? 480 + Math.random() * 260 : 780 + Math.random() * 240;
+    bp.Q.value = isDownshift ? 1.1 : 0.9;
+
+    const g = ctx.createGain();
+    g.gain.setValueAtTime(Math.min(0.65, gainLevel), now);
+    g.gain.exponentialRampToValueAtTime(0.001, now + (isDownshift ? 0.17 : 0.09));
+
+    src.connect(bp);
+    bp.connect(g);
+    if (voice.panner) g.connect(voice.panner);
+    else g.connect(master);
+    src.start(now);
+    src.stop(now + 0.19);
+  }
+
   function silence() {
     if (!ctx || !master) return;
     const now = ctx.currentTime;
     master.gain.setTargetAtTime(0, now, 0.05);
     rainGain?.gain.setTargetAtTime(0, now, 0.05);
+    crowdGain?.gain.setTargetAtTime(0, now, 0.08);
     for (const v of voices) v.voiceGain.gain.setTargetAtTime(0, now, 0.05);
   }
 
@@ -176,7 +246,7 @@ export function createEngineAudio() {
     toggle() {
       return this.setEnabled(!enabled);
     },
-    update(dt, camera, carsList, rainLevel = 0) {
+    update(dt, camera, carsList, rainLevel = 0, stands = null) {
       if (!enabled || !ctx || document.hidden || !camera || !carsList?.length) {
         if (ctx && master && master.gain.value > 0.001) silence();
         return;
@@ -232,8 +302,13 @@ export function createEngineAudio() {
           v.shiftCut = 0;
           v.blip = 0;
         } else if (g !== v.lastGear) {
-          if (g > v.lastGear) v.shiftCut = 0.055;
-          else if (c.braking > 0.12) v.blip = 0.11;
+          if (g > v.lastGear) {
+            v.shiftCut = 0.055;
+            if (i === 0 && c.v > 45) triggerExhaustPop(v, att * 0.38, false);
+          } else if (c.braking > 0.10) {
+            v.blip = 0.12;
+            if (i === 0) triggerExhaustPop(v, att * 0.58, true);
+          }
           v.lastGear = g;
         }
         v.shiftCut = Math.max(0, v.shiftCut - stepDt);
@@ -273,12 +348,36 @@ export function createEngineAudio() {
         const level = att * (i === 0 ? 0.85 : 0.55) * cut;
         v.voiceGain.gain.setTargetAtTime(level, now, 0.035);
       }
+
+      // 看台观众氛围底噪：靠近看台时柔和浮现，赛车从近旁飞掠时微幅沸腾
+      if (crowdGain && crowdFilter) {
+        let standProx = 0;
+        if (Array.isArray(stands) && stands.length) {
+          let bestDist = Infinity;
+          for (let i = 0; i < stands.length; i++) {
+            const st = stands[i];
+            if (!st?.center) continue;
+            const d = Math.hypot(camera.position.x - st.center.x, camera.position.z - st.center.z) - (st.radius || 30);
+            if (d < bestDist) bestDist = d;
+          }
+          standProx = THREE.MathUtils.clamp(1 - Math.max(0, bestDist) / 210, 0, 1);
+        } else {
+          standProx = 0.18;
+        }
+        const passDist = nearest[0] ? Math.sqrt(nearest[0].d2) : 300;
+        const passSwell = THREE.MathUtils.clamp(1 - passDist / 95, 0, 1);
+        const crowdLevel = standProx * (0.09 + passSwell * 0.13) * (1 - rainLevel * 0.35);
+        crowdGain.gain.setTargetAtTime(crowdLevel, now, 0.22);
+        crowdFilter.frequency.setTargetAtTime(540 + passSwell * 240, now, 0.25);
+      }
     },
     dispose() {
       disposed = true;
       document.removeEventListener('visibilitychange', onVisibility);
       try { rainNoise?.stop(); } catch {}
       try { rainNoise?.disconnect(); } catch {}
+      try { crowdNoise?.stop(); } catch {}
+      try { crowdNoise?.disconnect(); } catch {}
       for (const v of voices) {
         try { v.srcMid.stop(); } catch {}
         try { v.srcHigh.stop(); } catch {}

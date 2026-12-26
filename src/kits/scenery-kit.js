@@ -741,8 +741,9 @@ export function makeRadialGlowTexture(size = 64) {
   const half = size * 0.5;
   return canvasTex(size, size, (c) => {
     const grd = c.createRadialGradient(half, half, 0, half, half, half);
-    grd.addColorStop(0, 'rgba(255,255,255,1)');
-    grd.addColorStop(0.28, 'rgba(255,244,214,0.58)');
+    grd.addColorStop(0, 'rgba(255,255,255,0.95)');
+    grd.addColorStop(0.14, 'rgba(255,244,214,0.46)');
+    grd.addColorStop(0.42, 'rgba(255,240,200,0.06)');
     grd.addColorStop(1, 'rgba(255,240,200,0)');
     c.fillStyle = grd;
     c.fillRect(0, 0, size, size);
@@ -806,7 +807,7 @@ export function buildGlowSprites(parent, { positions, map, size, color }) {
   gg.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
   const points = new THREE.Points(gg, new THREE.PointsMaterial({
     map,
-    size,
+    size: size * 0.48,
     sizeAttenuation: true,
     transparent: true,
     opacity: 0,

@@ -425,7 +425,7 @@ function buildMonacoBuildings(sceneryGroup, track, map, ctx) {
       continue;
     }
 
-    // 5. Track & Tunnel Louis II corridor exclusion
+    // 5. Track & Tunnel Louis II corridor exclusion (also subdivide polygon edges every 3.5m so walls never slice inside barriers)
     const thCen = ctx.trackIndex(cx, cz);
     const dCen = thCen ? thCen.d : track.distTo(cx, cz, 4);
     let minEdgeD = dCen;
@@ -436,6 +436,20 @@ function buildMonacoBuildings(sceneryGroup, track, map, ctx) {
       if (hit && hit.d < minEdgeD) {
         minEdgeD = hit.d;
         nearestHit = hit;
+      }
+    }
+    for (let k = 0; k < poly.length; k++) {
+      const [ax, an] = poly[k];
+      const [bx, bn] = poly[(k + 1) % poly.length];
+      const segLen = Math.hypot(bx - ax, bn - an);
+      const steps = Math.min(12, Math.floor(segLen / 3.5));
+      for (let st = 1; st < steps; st++) {
+        const f = st / steps;
+        const hit = ctx.trackIndex(ax + (bx - ax) * f, -(an + (bn - an) * f));
+        if (hit && hit.d < minEdgeD) {
+          minEdgeD = hit.d;
+          nearestHit = hit;
+        }
       }
     }
 
@@ -473,7 +487,7 @@ function buildMonacoBuildings(sceneryGroup, track, map, ctx) {
         continue;
       }
       overTunnelPlatform = true;
-    } else if (dCen < 11.5 || minEdgeD < 7.5) {
+    } else if (dCen < 12.6 || minEdgeD < 9.4) {
       skipped.track++;
       continue;
     }
@@ -647,8 +661,8 @@ function buildMediterraneanTrees(sceneryGroup, track, map, ctx, standLayout, ren
     if (dPortalN < 24 || dPortalS < 24) {
       if (dTrack < hw + 15) return true;
     } else if (inTun) {
-      if (dTrack < hw + 11.5 && (!th || gy < th.height + 9.0)) return true;
-    } else if (dTrack < hw + runoff + 11.5) {
+      if (dTrack < hw + 12.5 && (!th || gy < th.height + 9.0)) return true;
+    } else if (dTrack < hw + runoff + 12.8) {
       return true;
     }
 

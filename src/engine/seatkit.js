@@ -9,10 +9,69 @@ export const MARKED_SEAT_SCALE = 1.35;
 export const MARKED_SEAT_LIFT = 0.12;
 const UP = new THREE.Vector3(0, 1, 0);
 
+function normalizeSeatGeo(g) {
+  const out = g.index ? g.toNonIndexed() : g;
+  if (!out.attributes.normal) out.computeVertexNormals();
+  if (!out.attributes.uv) {
+    out.setAttribute('uv', new THREE.Float32BufferAttribute(new Float32Array(out.attributes.position.count * 2), 2));
+  }
+  for (const key of Object.keys(out.attributes)) {
+    if (key !== 'position' && key !== 'normal' && key !== 'uv') out.deleteAttribute(key);
+  }
+  return out;
+}
+
+const seatShells = new WeakMap();
+
 export function seatGeometry() {
-  const pan = new THREE.BoxGeometry(0.47, 0.07, 0.42); pan.translate(0, 0.44, -0.02);
-  const back = new THREE.BoxGeometry(0.47, 0.42, 0.06); back.translate(0, 0.68, 0.2);
-  return mergeGeometries([pan, back]); // 24 个三角形；座位数量大，几何尽量精简
+  // Sculpted bucket stadium seat: contoured pan + ergonomic angled backrest + curved upper lip
+  // Side profile in [z, y] where -Z faces the track and +Z is the backrest side (72 tris total).
+  const profile = [
+    [-0.22, 0.405],
+    [0.145, 0.415],
+    [0.23, 0.87],
+    [0.185, 0.89],
+    [0.155, 0.855],
+    [0.115, 0.475],
+    [-0.22, 0.455],
+  ];
+  const shape = new THREE.Shape();
+  profile.forEach(([z, y], i) => (i ? shape.lineTo(-z, y) : shape.moveTo(-z, y)));
+  shape.closePath();
+
+  const shell = new THREE.ExtrudeGeometry(shape, { depth: 0.40, bevelEnabled: false });
+  shell.rotateY(Math.PI / 2);
+  shell.translate(-0.20, 0, 0);
+
+  const armL = new THREE.BoxGeometry(0.036, 0.036, 0.24).translate(-0.217, 0.555, -0.02);
+  const armR = new THREE.BoxGeometry(0.036, 0.036, 0.24).translate(0.217, 0.555, -0.02);
+  const legL = new THREE.BoxGeometry(0.028, 0.405, 0.085).translate(-0.165, 0.2025, 0.045);
+  const legR = new THREE.BoxGeometry(0.028, 0.405, 0.085).translate(0.165, 0.2025, 0.045);
+
+  const merged = mergeGeometries([shell, armL, armR, legL, legR].map(normalizeSeatGeo), false);
+  merged.computeBoundingBox();
+  merged.computeBoundingSphere();
+  seatShells.set(merged, shell);
+  return merged;
+}
+
+// Passing the stands at racing speed only the coloured pan and backrest
+// resolve. Keep instance transforms/colours intact for returning to seat view.
+export function createSeatLOD(stands, mobile) {
+  const rows = stands.filter(s => s.carpet && s.mesh).map(s => ({
+    stand: s,
+    full: s.mesh.geometry,
+    shell: seatShells.get(s.mesh.geometry) ?? s.mesh.geometry,
+    distance: (mobile ? 170 : 220) + s.L * 0.35,
+  }));
+  return (camera, activeStand, racing) => {
+    for (const { stand, full, shell, distance } of rows) {
+      const near = camera.position.distanceToSquared(stand.center) < distance ** 2 || (!racing && activeStand === stand);
+      stand.mesh.geometry = racing ? shell : full;
+      stand.mesh.visible = near;
+      stand.carpet.visible = !near;
+    }
+  };
 }
 
 /** 座位实例矩阵（高亮/选中时放大、抬高） */
