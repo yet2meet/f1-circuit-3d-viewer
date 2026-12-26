@@ -123,6 +123,6 @@ export function buildBanking(scene, map, track) {
     const point = section.point(0);
     return [point.x, -point.z];
   });
-  return { bankAt, target, eye, innerEdge,
+  return { bankAt, target, eye, innerEdge, raceIndex,
     camBuilding: { p, m: 5.09, h: 11.0 } };
 }

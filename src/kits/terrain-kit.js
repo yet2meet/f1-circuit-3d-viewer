@@ -1,5 +1,4 @@
 import * as THREE from 'three';
-import { asGround } from '../engine/osm.js';
 import { contains, distPointToPolyEdge } from './geo-kit.js';
 import { groundDetail } from '../engine/textures.js';
 import { std } from '../engine/util.js';
@@ -7,6 +6,52 @@ import { std } from '../engine/util.js';
 const cubic = (p0, p1, p2, p3, t) => p1 + 0.5 * t * (
   p2 - p0 + t * (2 * p0 - 5 * p1 + 4 * p2 - p3 + t * (3 * (p1 - p2) + p3 - p0))
 );
+
+// A portal may only clip one corner of a 10 m DEM cell. Refine just the
+// intersected faces, retaining the original plane and UVs outside the bore.
+function refineCuts(geo, cuts, blocked) {
+  const depthLimit = 3;
+  const divisions = 2 ** depthLimit;
+  const maxVertices = cuts.length * (divisions + 1) * (divisions + 2) / 2;
+  const extend = (attribute, extra) => {
+    const values = new attribute.array.constructor(attribute.array.length + extra);
+    values.set(attribute.array);
+    return values;
+  };
+  const positions = extend(geo.attributes.position, maxVertices * 3);
+  const uv = extend(geo.attributes.uv, maxVertices * 2);
+  const indices = extend(geo.index, cuts.length * divisions ** 2 * 3);
+  let vertexCount = geo.attributes.position.count, indexCount = geo.index.count;
+  const midpoints = new Map();
+  function midpoint(a, b) {
+    const key = Math.min(a, b) + ':' + Math.max(a, b);
+    if (midpoints.has(key)) return midpoints.get(key);
+    const id = vertexCount++;
+    for (let j = 0; j < 3; j++) positions[3 * id + j] = (positions[3 * a + j] + positions[3 * b + j]) / 2;
+    for (let j = 0; j < 2; j++) uv[2 * id + j] = (uv[2 * a + j] + uv[2 * b + j]) / 2;
+    midpoints.set(key, id);
+    return id;
+  }
+  function visit(a, b, c, depth) {
+    const i = a * 3, j = b * 3, k = c * 3;
+    if (!blocked(positions[i], -positions[i + 2], positions[i + 1],
+      positions[j], -positions[j + 2], positions[j + 1], positions[k], -positions[k + 2], positions[k + 1])) {
+      indices[indexCount++] = a;
+      indices[indexCount++] = b;
+      indices[indexCount++] = c;
+    } else if (depth > 0) {
+      const ab = midpoint(a, b), bc = midpoint(b, c), ca = midpoint(c, a);
+      visit(a, ab, ca, depth - 1);
+      visit(ab, b, bc, depth - 1);
+      visit(ca, bc, c, depth - 1);
+      visit(ab, bc, ca, depth - 1);
+    }
+  }
+  for (const [a, b, c] of cuts) visit(a, b, c, depthLimit);
+  geo.setAttribute('position', new THREE.BufferAttribute(positions.subarray(0, vertexCount * 3), 3));
+  geo.setAttribute('uv', new THREE.BufferAttribute(uv.subarray(0, vertexCount * 2), 2));
+  geo.setIndex(new THREE.BufferAttribute(indices.subarray(0, indexCount), 1));
+}
 
 /**
  * Shared EU-DEM terrain builder supporting near/far concentric perimeter-welded grids,
@@ -132,7 +177,6 @@ export function createDemTerrain({
     const count = w * h;
     const pos = new Float32Array(count * 3);
     const uv = new Float32Array(count * 2);
-    const col = new Float32Array(count * 3);
 
     for (let j = 0; j < h; j++) {
       const n = nmin + j * step;
@@ -149,6 +193,7 @@ export function createDemTerrain({
     }
 
     const idxArr = new Uint32Array((w - 1) * (h - 1) * 6);
+    const cuts = [];
     let p = 0;
     for (let j = 0; j < h - 1; j++) {
       const n0 = nmin + j * step;
@@ -164,12 +209,12 @@ export function createDemTerrain({
           idxArr[p++] = a;
           idxArr[p++] = b;
           idxArr[p++] = c;
-        }
+        } else cuts.push([a, b, c]);
         if (!skipTriangle || !skipTriangle(x1, n0, heights[b], x1, n1, heights[d], x0, n1, heights[c])) {
           idxArr[p++] = b;
           idxArr[p++] = d;
           idxArr[p++] = c;
-        }
+        } else cuts.push([b, d, c]);
       }
     }
 
@@ -177,12 +222,14 @@ export function createDemTerrain({
     geo.setAttribute('position', new THREE.BufferAttribute(pos, 3));
     geo.setAttribute('uv', new THREE.BufferAttribute(uv, 2));
     geo.setIndex(new THREE.BufferAttribute(skipTriangle ? idxArr.subarray(0, p) : idxArr, 1));
+    if (cuts.length) refineCuts(geo, cuts, skipTriangle);
     geo.computeVertexNormals();
 
+    const col = new Float32Array(geo.attributes.position.count * 3);
     const norms = geo.attributes.normal.array;
     const cTmp = new THREE.Color();
-    for (let i = 0; i < count; i++) {
-      shadeVertex(pos[i * 3 + 1], norms[i * 3 + 1], cTmp);
+    for (let i = 0; i < geo.attributes.position.count; i++) {
+      shadeVertex(geo.attributes.position.getY(i), norms[i * 3 + 1], cTmp);
       col[i * 3] = cTmp.r;
       col[i * 3 + 1] = cTmp.g;
       col[i * 3 + 2] = cTmp.b;
@@ -198,7 +245,10 @@ export function createDemTerrain({
     mesh.name = `${namePrefix}-terrain`;
     mesh.castShadow = false;
     mesh.receiveShadow = true;
-    root.add(asGround(mesh, -9));
+    // A hillside occludes the streets, facades and trees behind it. Only
+    // markings laid over this solid surface should skip depth writes.
+    mesh.renderOrder = -9;
+    root.add(mesh);
     return mesh;
   }
 

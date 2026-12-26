@@ -95,6 +95,7 @@ export default defineCircuit({
       runoffScale: 0.62,
       wallColor: '#aeb4b8',
       groundHeight: groundAt,
+      raisedRoadbed: true,
       prepareGround: (layout) => fitRunoffToStands(layout, plans.map((s) => s.polygon), { wallGap: WALL_GAP, margin: 0.8, maxReach: 32, wrap: true }),
       skipEdgeLine: pitEdgeSkip(pitAt, 3.4),
       finishAsphalt: plainAsphalt('#383c3d'),

@@ -26,6 +26,7 @@ import { buildVenueGates } from './engine/venue-gates.js';
 import { buildPaddockDecor } from './engine/paddock-decor.js';
 import { buildCircuitZoneAds } from './engine/circuit-zones-ads.js';
 import { createDriver } from './engine/driver.js';
+import { createBroadcastCamera } from './engine/broadcast-camera.js';
 import { MARKED_SEAT_LIFT, MARKED_SEAT_SCALE, SELECTED_COLOR, createSeatLOD, pickSeat, seatColor, seatFacing, seatMatrix, seatWorld } from './engine/seatkit.js';
 import {
   WEATHER, WEATHER_PRESETS,
@@ -942,8 +943,7 @@ export function mountCircuit(entry) {
   let lookPitch = 0;
   let followIdx = 0;
   let camPrevFov = camera.fov;
-  let tvTimer = 0;
-  let tvShotPos = new THREE.Vector3();
+  const broadcastPosition = createBroadcastCamera(built, camLimits);
   const _chasePos = new THREE.Vector3();
   const _chaseLook = new THREE.Vector3();
   const _chaseDir = new THREE.Vector3(0, 0, 1);
@@ -1010,7 +1010,6 @@ export function mountCircuit(entry) {
       camSnap = true;
       lookYaw = 0;
       lookPitch = 0;
-      if (camMode === 'tv') pickTvShot(cars.list[followIdx]);
       updateRaceHud(cars.list[followIdx]);
       closeDriverMenu();
     }, { signal });
@@ -1051,40 +1050,6 @@ export function mountCircuit(entry) {
     }
   }
 
-  function pickTvShot(car) {
-    const idx = track.nearest(car.pos.x, car.pos.z);
-    const ds = track.total / track.N;
-    for (const fwdDist of [95, 130, 65, 165]) {
-      const ahead = (idx + Math.round(fwdDist / ds)) % track.N;
-      if (track.skipScenery?.(ahead)) continue;
-      const p = track.pts[ahead];
-      const n = track.nor[ahead];
-      for (const sideBase of [1, -1]) {
-        const side = (track.pitLeft && track.pitZone(ahead)) ? -1 : sideBase;
-        const off = (track.widthAt(ahead) + (side > 0 ? track.gwL[ahead] : track.gwR[ahead]) + 8.5) * side;
-        const x = p.x + n.x * off;
-        const z = p.z + n.z * off;
-        const insideStand = stands.some((s) => {
-          const r = (s.radius ?? (s.L ?? 60) * 0.5) + 4;
-          return (s.center.x - x) ** 2 + (s.center.z - z) ** 2 < r * r;
-        });
-        if (!insideStand) {
-          const groundY = built.groundAt?.(x, z) ?? p.y;
-          tvShotPos.set(x, Math.max(groundY, p.y) + 5.2, z);
-          tvTimer = 0;
-          return;
-        }
-      }
-    }
-    const p = track.pts[(idx + Math.round(95 / ds)) % track.N];
-    const n = track.nor[(idx + Math.round(95 / ds)) % track.N];
-    const x = p.x + n.x * (track.widthAt(idx) + 9);
-    const z = p.z + n.z * (track.widthAt(idx) + 9);
-    const groundY = built.groundAt?.(x, z) ?? p.y;
-    tvShotPos.set(x, Math.max(groundY, p.y) + 6.0, z);
-    tvTimer = 0;
-  }
-
   function setCamMode(nextMode) {
     if (!cars?.list?.length) return;
     if (nextMode === 'free') {
@@ -1105,8 +1070,6 @@ export function mountCircuit(entry) {
     camSnap = true;
     lookYaw = 0;
     lookPitch = 0;
-    const car = cars.list[followIdx % cars.list.length];
-    if (camMode === 'tv') pickTvShot(car);
     if (camMode === 'tcam') {
       camera.fov = 58;
       camera.updateProjectionMatrix();
@@ -1118,7 +1081,7 @@ export function mountCircuit(entry) {
       toast(tr('拖动画面可左右旋转视角 · 双击回正', 'Drag to rotate view · double-click to recenter'));
     }
     syncCamModeUI();
-    updateRaceHud(car);
+    updateRaceHud(cars.list[followIdx]);
   }
 
   function exitRaceCam(keepControls = false) {
@@ -1238,13 +1201,14 @@ export function mountCircuit(entry) {
       camera.lookAt(_chaseLook);
     } else if (camMode === 'tv') {
       camera.up.set(0, 1, 0);
-      tvTimer += dt;
+      const position = broadcastPosition(car, dt, camSnap);
+      const cut = camSnap || !camera.position.equals(position);
+      camera.position.copy(position);
+      camSnap = false;
       const d = camera.position.distanceTo(car.pos);
-      if (tvTimer > 5.5 || d > 260) pickTvShot(car);
-      camera.position.copy(tvShotPos);
-      const wantFov = THREE.MathUtils.clamp(42 - d * 0.11, 22, 36);
+      const wantFov = THREE.MathUtils.clamp(42 - d * 0.11, 22, 36) + Math.max(0, 10 - d) * 3;
       if (Math.abs(camera.fov - wantFov) > 0.1) {
-        camera.fov = THREE.MathUtils.lerp(camera.fov, wantFov, Math.min(1, dt * 5));
+        camera.fov = cut ? wantFov : THREE.MathUtils.lerp(camera.fov, wantFov, Math.min(1, dt * 5));
         camera.updateProjectionMatrix();
       }
       controls.target.copy(car.pos).addScaledVector(_carUp, 0.8);
@@ -1267,7 +1231,6 @@ export function mountCircuit(entry) {
     followIdx = (followIdx - 1 + cars.list.length) % cars.list.length;
     camSnap = true;
     lookYaw = 0; lookPitch = 0;
-    if (camMode === 'tv') pickTvShot(cars.list[followIdx]);
     updateRaceHud(cars.list[followIdx]);
     renderDriverMenu();
   }, { signal });
@@ -1276,7 +1239,6 @@ export function mountCircuit(entry) {
     followIdx = (followIdx + 1) % cars.list.length;
     camSnap = true;
     lookYaw = 0; lookPitch = 0;
-    if (camMode === 'tv') pickTvShot(cars.list[followIdx]);
     updateRaceHud(cars.list[followIdx]);
     renderDriverMenu();
   }, { signal });

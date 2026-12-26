@@ -6,10 +6,11 @@
 //   5. 圣德沃特教堂（Chapelle Sainte-Dévote 石墙钟楼）
 //   6. 摩纳哥亲王宫（Palais Princier）、摩纳哥游艇俱乐部（Yacht Club de Monaco）、La Rascasse 海滨酒吧与 Grimaldi Forum
 import * as THREE from 'three';
-import { safeMerge } from '../../kits/geo-kit.js';
+import clipping from 'polygon-clipping';
+import { closeRing, safeMerge } from '../../kits/geo-kit.js';
 import { canvasTex, floodlit, lampMat, rng, std, V } from '../../engine/util.js';
 import { meshBatch, sign } from '../../kits/mesh-kit.js';
-import { buildCurvedPalmTrunkGeo, buildPalmCrownGeo } from '../../kits/scenery-kit.js';
+import { buildCurvedPalmTrunkGeo, buildPalmCrownGeo, ribbonOutline } from '../../kits/scenery-kit.js';
 import { groundAt as terrainGroundAt } from './terrain.js';
 
 const UP = new THREE.Vector3(0, 1, 0);
@@ -1248,11 +1249,23 @@ function buildFairmont(scene, track, map, getGround) {
 
   const batch = meshBatch(g);
 
-  // 1) 西侧山坡实心基座（仅在远离 T6 与隧道走廊 >= 11 m 处落底）
+  // 以酒店轮廓落地，扣除中庭、海面和赛道走廊。临海悬挑部分保留独立支柱。
+  const mainPoly = fairmont.map(([x, n]) => [x, Math.min(n, 416)]);
   const { minX, maxX, minN, maxN } = polyBounds(fairmont);
+  const nearby = p => p.x >= minX - 15 && p.x <= maxX + 15 && -p.z >= minN - 15 && -p.z <= maxN + 15;
+  const corridor = ribbonOutline(track.path, 11, track.pts.findIndex(nearby), track.pts.findLastIndex(nearby));
+  const bases = clipping.difference(
+    [closeRing(mainPoly), ...fairmontCourtyards.map(closeRing)],
+    [closeRing(corridor)], [closeRing(map.seaPoly)],
+  );
+  const podium = std('#b9b1a3', { roughness: 0.92 }, 0.28);
+  const footingY = Math.min(-2, fStats.min - 1);
+  for (const [outline, ...holes] of bases) {
+    batch.add(podium, extrudeFootprint(outline, footingY, DECK_Y - 0.6 - footingY, holes));
+  }
   for (let x = minX + 6; x <= maxX - 6; x += 11) {
     for (let n = minN + 6; n <= maxN - 6; n += 11) {
-      if (!containsPoly(fairmont, x, n)) continue;
+      if (!containsPoly(mainPoly, x, n) || !containsPoly(map.seaPoly, x, n)) continue;
       if (fairmontCourtyards.some(cy => containsPoly(cy, x, n))) continue;
       if (distToCorridor(x, n) < 12.8) continue;
       const gy = getGround(x, -n);
@@ -1264,7 +1277,6 @@ function buildFairmont(scene, track, map, getGround) {
   }
 
   // 2) 标志性海景悬空平台板（避让最北端隧道洞口外侧，跨于隧道与海滨之上）
-  const mainPoly = fairmont.map(([x, n]) => [x, Math.min(n, 416)]);
   const roofPoly = fairmont.map(([x, n]) => [x, Math.min(n, 408)]);
   batch.add(pierMat, extrudeFootprint(mainPoly, DECK_Y - 0.8, 0.9, fairmontCourtyards));
 

@@ -4,6 +4,7 @@ import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { asGround } from './osm.js';
 import { groundDetail } from './textures.js';
 import { createBarrierBannerTexture } from './sponsors.js';
+import { buildRoadbed } from './track-bed.js';
 
 export const HW = 7.5; // 上海赛道半宽（真实路面宽约 13–15 m）；其他赛道由档案的 hw 指定
 
@@ -117,6 +118,11 @@ export function buildTrack(scene, cfg) {
   track.circuitId = cfg.circuitId;
   const off = (side, extra, widths) => i => side * (widthAt(i) + extra + (widths?.[i] ?? 0));
 
+  // A raised circuit has one design grade from kerb to barrier. The DEM
+  // describes the underlying hillside, sometimes an entirely different street.
+  const surfaceHeight = cfg.raisedRoadbed ? undefined : cfg.groundHeight;
+  if (cfg.raisedRoadbed) buildRoadbed(g, track, cfg.groundHeight);
+
   // 修剪草坪带（夜间被灯光照亮）
   const vergeTex = canvasTex(256, 64, (c, w, h) => {
     c.fillStyle = cfg.vergeColor || '#86ba69'; c.fillRect(0, 0, w, h);
@@ -132,8 +138,8 @@ export function buildTrack(scene, cfg) {
   // 砂石缓冲区
   const gravelMat = cfg.runoffMaterial ??
     groundDetail(std('#dcc189', { roughness: 1 }, 0.3), 'gravel', { size: 2.2, k: 1.0, mk: 0.14 });
-  const gravelL = new THREE.Mesh(ribbon(path, { offA: off(1, 3.5, gwL), offB: off(1, 3.5), y: 0.1, heightAt: cfg.groundHeight, skip: skipScenery }), gravelMat);
-  const gravelR = new THREE.Mesh(ribbon(path, { offA: off(-1, 3.5), offB: off(-1, 3.5, gwR), y: 0.1, heightAt: cfg.groundHeight, skip: skipScenery }), gravelMat);
+  const gravelL = new THREE.Mesh(ribbon(path, { offA: off(1, 3.5, gwL), offB: off(1, 3.5), y: 0.1, heightAt: surfaceHeight, skip: skipScenery }), gravelMat);
+  const gravelR = new THREE.Mesh(ribbon(path, { offA: off(-1, 3.5), offB: off(-1, 3.5, gwR), y: 0.1, heightAt: surfaceHeight, skip: skipScenery }), gravelMat);
   if (runoff) g.add(asGround(gravelL, -1.4), asGround(gravelR, -1.4));
 
   // 沥青路面
@@ -161,7 +167,7 @@ export function buildTrack(scene, cfg) {
 
   // 动态赛车线橡胶痕 & 重刹抱死胎痕叠加层（依据曲率与入弯减速区调制透明度）
   {
-    const rubberGeo = ribbon(path, { offA: i => widthAt(i) * 0.72, offB: i => -widthAt(i) * 0.72, y: 0.172, uv: 20, heightAt: cfg.groundHeight, skip: skipScenery });
+    const rubberGeo = ribbon(path, { offA: i => widthAt(i) * 0.72, offB: i => -widthAt(i) * 0.72, y: 0.172, uv: 20, heightAt: surfaceHeight, skip: skipScenery });
     const count = rubberGeo.attributes.position.count;
     const rgba = new Float32Array(count * 4);
     const numRows = Math.floor(count / 2);
@@ -336,7 +342,7 @@ export function buildTrack(scene, cfg) {
 
   // 护墙：内侧面使用真实 F1 官方赞助商高清标识带，外侧面使用素色背板（消除透过背面看到的镜像文字）
   // 街道赛（!runoff）补齐白边线到护墙之间的沥青路肩与混凝土基座，彻底封死墙底缝隙避免穿模透景
-  if (!runoff) {
+  if (!runoff && !cfg.raisedRoadbed) {
     const apronMat = groundDetail(
       floodlit(std('#2c2f36', { roughness: 0.92, polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -1 }), 0.45),
       'asphalt',

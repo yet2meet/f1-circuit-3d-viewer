@@ -91,6 +91,7 @@ export default defineCircuit({
       },
     });
     const crossoverModel = buildCrossover(scene, track, trackAt, bridge);
+    const lower = trackAt(bridge.center.x, bridge.center.z, 0).i;
     buildShoulders(scene, track, pitAt, VERGE_COLOR);
     const control = track.nearest(474, -185);
     const controlLine = new THREE.Mesh(
@@ -173,6 +174,7 @@ export default defineCircuit({
     ];
     return {
       track, stands, hitboxes, minimapStartLine, landmarks, groundAt,
+      coveredSections: [{ startIdx: lower - 3, endIdx: lower + 3 }],
       camBuildings: [...walls, pit.camBuilding, crossoverModel.camBuilding],
       // 2026-03-29 14:00 JST（日落 17:42 / 月相 0.87）
       envOpts: { sun: { az: 228.6, el: 47.8 }, duskSun: { az: 270.3, el: 5.6 }, moon: { az: 146.6, el: 66.0, phase: 0.87 } },

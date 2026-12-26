@@ -5,7 +5,7 @@ import { indexPath, plainAsphalt } from '../kits/circuit-kit.js';
 import { buildTrack } from '../engine/track.js';
 import { defineCircuit, placeStartControl } from '../kits/circuit-factory.js';
 import { buildTerrain, buildFarTerrain, groundAt } from './monaco/terrain.js';
-import { buildTunnelAndRoads } from './monaco/tunnel-roads.js';
+import { buildTunnelAndRoads, tunnelRange } from './monaco/tunnel-roads.js';
 import { buildPit, pitPath } from './monaco/pit.js';
 import { buildMonacoLandmarks } from './monaco/landmarks.js';
 import { buildScenery } from './monaco/scenery.js';
@@ -76,8 +76,8 @@ export default defineCircuit({
     await step(0.30, tr('铺设蒙特卡洛街道赛道', 'Laying Circuit de Monaco street track'));
     const path = pitPath(map, groundAt);
     const pitAt = indexPath(path.pts, false, 20);
-    // Tunnel Louis II 内（[736..908]）关闭外部广告护墙、防抛网与外侧路肩，保留沥青与赛道边线，由隧道衬砌接管
-    const skipScenery = (i) => i > 736 && i < 908;
+    // Road, lining, collision floor and TV cameras share the same portals.
+    let bore;
 
     const track = buildTrack(scene, {
       circuitId: 'mc',
@@ -88,7 +88,9 @@ export default defineCircuit({
       runoff: false,
       ads: TRACK_ADS,
       groundHeight: groundAt,
-      skipScenery,
+      raisedRoadbed: true,
+      prepareGround(layout) { bore = tunnelRange(layout, map.landmarks.tunnel); },
+      skipScenery: i => i > bore.startIdx && i < bore.endIdx,
       skipPitSideKerb: (i) => (i >= 1420 && i <= 1455) || (i >= 0 && i <= 140),
       skipEdgeLine(i, side, layout) {
         if (side !== -1) return false;
@@ -110,7 +112,7 @@ export default defineCircuit({
     });
 
     await step(0.44, tr('建造路易二世隧道、港湾水体与路网', 'Building Tunnel Louis II, harbor & streets'));
-    const tunnel = buildTunnelAndRoads(scene, track, map);
+    const tunnel = buildTunnelAndRoads(scene, track, map, bore);
 
     await step(0.56, tr('搭建阿尔贝一世大道 2026 维修区', 'Building 2026 Port Hercule pit lane & garages'));
     const pit = buildPit(scene, track, map, path, groundAt, { startIndex: start });
@@ -124,9 +126,7 @@ export default defineCircuit({
     await step(0.90, tr('布置摩纳哥看台、栈桥台体与巨岩观赛区', 'Placing Monaco grandstands, pier tiers & Le Rocher'));
     const { stands, hitboxes } = buildMonacoStands(scene, track, map);
 
-    const tunStart = track.nearest(388.15, -429.61);
-    const tunEnd = track.nearest(204.76, -142.65);
-    const tunnelPath = indexPath(track.pts.slice(Math.min(tunStart, tunEnd), Math.max(tunStart, tunEnd) + 1), false, 16);
+    const tunnelPath = indexPath(track.pts.slice(bore.startIdx, bore.endIdx + 1), false, 16);
     // Keep camera collision floor at carriageway height inside Tunnel Louis II so interior bore remains inspectable
     const camGroundAt = (x, z) => {
       const hit = tunnelPath(x, z);
@@ -136,6 +136,7 @@ export default defineCircuit({
 
     return {
       terrain,
+      coveredSections: [bore],
       track,
       stands,
       hitboxes,

@@ -124,7 +124,7 @@ export function createSatellite(scene, { mobile = false, projection: P, venue: O
       `);
     };
     mesh = new THREE.Mesh(geo, mat);
-    mesh.renderOrder = -9.5;
+    mesh.renderOrder = terrain ? -8.9 : -9.5;
     mesh.name = 'satellite';
     mesh.visible = false;
     scene.add(mesh);
@@ -135,11 +135,11 @@ export function createSatellite(scene, { mobile = false, projection: P, venue: O
   function flatLayers() {
     const out = [];
     scene.traverse((o) => {
-      if (o === mesh || !o.isMesh || o.isInstancedMesh) return;
+      if (o === mesh || o === terrain || !o.isMesh || o.isInstancedMesh) return;
       const inOsm = (() => { let p = o.parent; while (p) { if (p.name === 'osm') return true; p = p.parent; } return false; })();
       const inTrack = (() => { let p = o.parent; while (p) { if (p.name === 'track') return true; p = p.parent; } return false; })();
       if (inOsm && o.renderOrder < 0) out.push(o);                       // OSM 平面地物
-      else if (inTrack && o.renderOrder <= -1.4) out.push(o);            // 赛道两侧草坪、砂石缓冲区
+      else if (inTrack && o.renderOrder <= -1.4 && !o.material.depthWrite) out.push(o); // 草坪、砂石贴层
     });
     return out;
   }

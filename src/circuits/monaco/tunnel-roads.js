@@ -469,6 +469,14 @@ function makeTunnelLitMat(opts, bounce = 0.42, cacheId = 'tun-lit') {
   return mat;
 }
 
+export function tunnelRange(track, tun) {
+  const [nxCoord, nnCoord] = tun.portalNorth;
+  const [sxCoord, snCoord] = tun.portalSouth;
+  const iN = track.nearest(nxCoord, -nnCoord);
+  const iS = track.nearest(sxCoord, -snCoord);
+  return { startIdx: Math.min(iN, iS), endIdx: Math.max(iN, iS) };
+}
+
 /**
  * Build complete Tunnel Louis II structure along track.pts[iN..iS]:
  * - Textured reinforced-concrete curved interior lining (±8.2m clear width, >= 5.85m overhead clearance)
@@ -482,17 +490,7 @@ function makeTunnelLitMat(opts, bounce = 0.42, cacheId = 'tun-lit') {
  * - Rib-anchored twin ventilation jet fans & 3 overhead electronic tunnel gantries
  * - North & South architectural headwall portals + camBuildings covering the tunnel roof deck
  */
-function buildTunnelLouisII(sceneryGroup, track, map) {
-  const tun = map.landmarks?.tunnel;
-  if (!tun) return { camBuildings: [], portalNorth: null, portalSouth: null };
-
-  const [nxCoord, nnCoord] = tun.portalNorth;
-  const [sxCoord, snCoord] = tun.portalSouth;
-  const iN = track.nearest(nxCoord, -nnCoord);
-  const iS = track.nearest(sxCoord, -snCoord);
-  const startIdx = Math.min(iN, iS);
-  const endIdx = Math.max(iN, iS);
-
+function buildTunnelLouisII(sceneryGroup, track, { startIdx, endIdx }) {
   const innerPos = [];
   const innerCol = [];
   const innerUv = [];
@@ -1728,14 +1726,14 @@ function buildRoadsAndPlazas(osmGroup, map, track, { startIdx, endIdx, isWaterXZ
  * Tunnel Louis II complete concrete lining/shell/LEDs/portals,
  * and continuous urban road/plaza network.
  */
-export function buildTunnelAndRoads(scene, track, map) {
+export function buildTunnelAndRoads(scene, track, map, range) {
   const osmGroup = getOsmGroup(scene);
   const sceneryGroup = new THREE.Group();
   sceneryGroup.name = 'monaco-tunnel-harbor';
   scene.add(sceneryGroup);
 
   const waterCtx = buildWaterHarborsAndPiers(osmGroup, sceneryGroup, map);
-  const tunnelRes = buildTunnelLouisII(sceneryGroup, track, map);
+  const tunnelRes = buildTunnelLouisII(sceneryGroup, track, range);
   buildRoadsAndPlazas(osmGroup, map, track, {
     startIdx: tunnelRes.startIdx,
     endIdx: tunnelRes.endIdx,

@@ -129,5 +129,22 @@ export function buildCamLimits(stands, { buildings: OSM_BUILDINGS, venue: OSM_VE
     if (p.y < minY) { p.y = minY; moved = true; }
     return moved;
   }
-  return { apply, box, minYAt };
+  // Test the lens-to-car segment against the existing grid. Unlike the
+  // orbit camera this needs no roof clearance or 3x3 safety margin.
+  function obstructed(eye, car) {
+    const steps = Math.ceil(eye.distanceTo(car) / (CELL * 0.7));
+    for (let i = 0; i < steps; i++) {
+      const t = i / steps;
+      const x = eye.x + (car.x - eye.x) * t, z = eye.z + (car.z - eye.z) * t;
+      const y = eye.y + (car.y + 0.7 - eye.y) * t;
+      if (groundAt && groundAt(x, z) > y) return true;
+      const col = Math.floor((x - x0) / CELL), row = Math.floor((z - z0) / CELL);
+      if (col < 0 || col >= W || row < 0 || row >= H) continue;
+      const k = row * W + col;
+      if ((bld[k] & 3) && top[k] > y * Q) return true;
+      if ((bld[k] & 4) && bMin[k] < y * Q && bMax[k] > y * Q) return true;
+    }
+    return false;
+  }
+  return { apply, box, minYAt, obstructed };
 }

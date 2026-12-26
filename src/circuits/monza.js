@@ -79,6 +79,7 @@ export default defineCircuit({
     ];
     return {
       track, stands, hitboxes, minimapStartLine, landmarks, groundAt,
+      coveredSections: [{ startIdx: banking.raceIndex - 3, endIdx: banking.raceIndex + 3 }],
       camBuildings: [...scenery.camBuildings, ...pit.camBuildings, banking.camBuilding],
       // 2026-09-06 15:00 CEST（日落 19:18 / 月相 0.32）
       envOpts: { sun: { az: 216.1, el: 45.3 }, duskSun: { az: 273.8, el: 5.0 }, moon: { az: 215.0, el: 30.0, phase: 0.32 } },
