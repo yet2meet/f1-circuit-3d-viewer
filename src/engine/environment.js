@@ -362,11 +362,18 @@ const OVERCAST_STORM = {
 };
 
 /**
- * 雨雾距离随镜头高度自适应：近看保留雨雾氛围，高空俯瞰（回到主页全景）时把雾推到赛道之外，
- * 避免整条赛道被雾盖住；最终不会比晴天的基础雾更浓。
+ * 自由视角按距离推远雾层。赛道镜头只让远处的山体和建筑逐渐融入天际线，
+ * 转播机位切换时保持相同的能见度。
  */
-export function setWeatherFog(env, scene, ws, camDist = 0) {
+export function setWeatherFog(env, scene, ws, camDist = 0, racing = false) {
   env.fogDist = camDist;
+  env.raceFog = racing;
+  if (racing) {
+    const rain = ws.rain ?? 0;
+    scene.fog.near = THREE.MathUtils.lerp(150, 65, rain);
+    scene.fog.far = THREE.MathUtils.lerp(3900, 1650, rain);
+    return;
+  }
   const baseNear = env.baseFog?.near ?? 5200, baseFar = env.baseFog?.far ?? 14000;
   const far = Math.min(baseFar, Math.max(ws.fogFar ?? baseFar, camDist * 3.6));
   const near = Math.min(far * 0.62, Math.max(Math.min(baseNear, ws.fogNear ?? baseNear), camDist * 1.0));
@@ -455,7 +462,7 @@ export function applyWeather(env, scene, ws) {
   }
 
   scene.fog.color.copy(env.skyU.bottom.value);
-  setWeatherFog(env, scene, ws, env.fogDist ?? 0);
+  setWeatherFog(env, scene, ws, env.fogDist ?? 0, env.raceFog);
   env.sun.position.copy(env.sun.target.position).addScaledVector(env.sunDir, 2000);
   env.skyU.sunColor.value.copy(env.sun.color);
   env.skyU.duskAmt.value = duskAmt;
@@ -497,9 +504,11 @@ const _defSunDir = new THREE.Vector3(0.4, 0.75, -0.5).normalize();
 export function fitShadow(env, aim, dist, eye, force = false, fixedHalf = 0) {
   let target = aim, half = fixedHalf > 0 ? fixedHalf : THREE.MathUtils.clamp(dist * 0.85, 45, 1300);
   if (eye) {
-    _fitC.set(eye.x, 0, eye.z);
+    _fitC.copy(eye);
     const span = Math.hypot(_fitC.x - aim.x, _fitC.z - aim.z);
-    _fitC.lerpVectors(aim, _fitC, 0.45).setY(0);
+    _fitC.lerpVectors(aim, _fitC, 0.45);
+    // A tight race shadow frustum must follow the road over hill crests.
+    if (!fixedHalf) _fitC.y = 0;
     target = _fitC;
     if (!(fixedHalf > 0)) {
       half = THREE.MathUtils.clamp(Math.max(dist * 0.6, span * 0.6 + 30), 45, 1300);

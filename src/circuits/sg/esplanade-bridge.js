@@ -2,6 +2,7 @@
 import * as THREE from 'three';
 import { groundDetail } from '../../engine/textures.js';
 import { canvasTex, makePath, ribbon, std, V } from '../../engine/util.js';
+import { indexPath } from '../../kits/circuit-kit.js';
 
 const FROM = [-1707.1, -411.7];
 const TO = [-1620.8, -135];
@@ -10,6 +11,25 @@ const NORTH_APPROACH = [[-1606.7, -93.9], [-1589.7, -41.7], [-1576.7, -8.2], [-1
 const ROAD_HALF = 15.6 / 2;
 const PAVEMENT = 0.12;
 const OUTER_EDGE = 13.25;
+
+// 北岸一段桥面就是比赛用路。避免通用道路生成器在赛道上再造一条高架坡道。
+// 要求整段车行道都沿赛道延伸，保留从上方横跨赛道的桥和两侧人行道。
+export function alignRaceDecks(lines, track) {
+  const raceAt = indexPath(track.pts, true);
+  return lines.map(line => {
+    if (!line.deck || line.k !== 'road:primary') return line;
+    const { p } = line;
+    for (let i = 2; i < p.length; i += 2) {
+      const dx = p[i] - p[i - 2], dn = p[i + 1] - p[i - 1];
+      const steps = Math.max(1, Math.ceil(Math.hypot(dx, dn) / 5));
+      for (let j = 0; j <= steps; j++) {
+        const hit = raceAt(p[i - 2] + dx * j / steps, -p[i - 1] - dn * j / steps);
+        if (!hit || hit.d > track.widthAt(hit.i) / 2) return line;
+      }
+    }
+    return { ...line, y: 0, deck: undefined };
+  });
+}
 
 /** 北岸绿地面穿过道路数据，只清理引道和临水步道占用的范围。 */
 export function esplanadeBridgeTreeClearance() {

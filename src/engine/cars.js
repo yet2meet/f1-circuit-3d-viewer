@@ -1,6 +1,8 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { f1CarGeometry, carMaterials, carShadowTex, buildLiveryAtlas, carbonTexture } from './f1car.js';
+import { createDistantCars } from './car-lod.js';
+import { MAX_LANE_OFFSET } from './racing-line.js';
 import { loadF1CarGLB } from './f1car-glb.js';
 import { createGLBLiveryMaterials } from './f1car-livery.js';
 import { TEAMS } from './teams.js';
@@ -128,8 +130,11 @@ export function buildCars(scene, track, teams = TEAMS, brand = null) {
 
   // 车底柔和接触阴影（让赛车紧贴赛道沥青）
   const shadowMesh = new THREE.InstancedMesh(
-    new THREE.PlaneGeometry(2.35, 6.0).rotateX(-Math.PI / 2),
-    new THREE.MeshBasicMaterial({ map: carShadowTex(), transparent: true, depthWrite: false, opacity: 0.80 }),
+    new THREE.PlaneGeometry(3.2, 6.6).rotateX(-Math.PI / 2),
+    new THREE.MeshBasicMaterial({
+      map: carShadowTex(), transparent: true, depthWrite: false, opacity: 0.91, toneMapped: false,
+      polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -2,
+    }),
     n,
   );
   shadowMesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
@@ -165,13 +170,15 @@ export function buildCars(scene, track, teams = TEAMS, brand = null) {
   // 高速车底钛合金防滑块火花粒子池
   const MAX_SPARKS = 180;
   const sparkMesh = new THREE.InstancedMesh(
-    new THREE.BoxGeometry(0.045, 0.045, 0.85),
-    new THREE.MeshBasicMaterial({ color: '#ffcf66', transparent: true, opacity: 0.95, blending: THREE.AdditiveBlending, depthWrite: false }),
+    new THREE.ConeGeometry(0.008, 0.42, 5).rotateX(-Math.PI / 2),
+    new THREE.MeshBasicMaterial({ transparent: true, blending: THREE.AdditiveBlending, depthWrite: false, toneMapped: false }),
     MAX_SPARKS,
   );
   sparkMesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
   sparkMesh.frustumCulled = false;
-  for (let i = 0; i < MAX_SPARKS; i++) sparkMesh.setMatrixAt(i, zeroMat);
+  sparkMesh.count = 0;
+  sparkMesh.setColorAt(0, col);
+  const sparkCore = new THREE.Color('#fff3b0'), sparkEmber = new THREE.Color('#ee5212');
   scene.add(sparkMesh);
   const sparks = Array.from({ length: MAX_SPARKS }, () => ({ x: 0, y: 0, z: 0, vx: 0, vy: 0, vz: 0, life: 0, maxLife: 0.25, dead: true }));
   let sparkHead = 0;
@@ -199,7 +206,7 @@ export function buildCars(scene, track, teams = TEAMS, brand = null) {
     );
     sprayMesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
     sprayMesh.frustumCulled = false;
-    for (let i = 0; i < MAX_SPRAYS; i++) sprayMesh.setMatrixAt(i, zeroMat);
+    sprayMesh.count = 0;
     scene.add(sprayMesh);
     sprays = Array.from({ length: MAX_SPRAYS }, () => ({ x: 0, y: 0, z: 0, vx: 0, vy: 0, vz: 0, life: 0, maxLife: 0.6, size: 1, dead: true }));
     return sprayMesh;
@@ -239,74 +246,7 @@ export function buildCars(scene, track, teams = TEAMS, brand = null) {
     });
   }
 
-  // ── 行车线：按真实弧长 1 m 等距重采样 + 三次 Catmull-Rom 插值，消除折角与坡顶/坡底抖动 ──
-  const N = track.N, M = Math.max(N, Math.round(track.total)), step = track.total / M;
-  const cx = new Float32Array(M), cy = new Float32Array(M), cz = new Float32Array(M), nx = new Float32Array(M), nz = new Float32Array(M), kk = new Float32Array(M), hwArr = new Float32Array(M);
-  for (let m = 0, i = 0; m < M; m++) {
-    const s = m * step;
-    while (i < N - 1 && track.dist[i + 1] <= s) i++;
-    const j = (i + 1) % N, d0 = track.dist[i], d1 = j ? track.dist[j] : track.total, t = (s - d0) / Math.max(1e-6, d1 - d0);
-    const a = track.pts[i], b = track.pts[j];
-    cx[m] = a.x + (b.x - a.x) * t; cy[m] = a.y + (b.y - a.y) * t; cz[m] = a.z + (b.z - a.z) * t;
-    const na = track.nor[i], nb = track.nor[j], L = Math.hypot(na.x + (nb.x - na.x) * t, na.z + (nb.z - na.z) * t) || 1;
-    nx[m] = (na.x + (nb.x - na.x) * t) / L; nz[m] = (na.z + (nb.z - na.z) * t) / L;
-    kk[m] = track.curv[i] + (track.curv[j] - track.curv[i]) * t;
-    const wi = track.widthAt ? track.widthAt(i) : track.hw;
-    const wj = track.widthAt ? track.widthAt(j) : track.hw;
-    hwArr[m] = wi + (wj - wi) * t;
-  }
-  const blur = (arr, r, passes = 3) => {
-    let a = arr;
-    for (let p = 0; p < passes; p++) {
-      const o = new Float32Array(M);
-      let acc = 0;
-      for (let q = -r; q <= r; q++) acc += a[(q + M) % M];
-      for (let m = 0; m < M; m++) { o[m] = acc / (2 * r + 1); acc += a[(m + r + 1) % M] - a[(m - r + M) % M]; }
-      a = o;
-    }
-    return a;
-  };
-  const kS = blur(kk, 12);
-  // 弯中内线偏移严格受限于路面半宽（留出车宽 + 路肩安全余量）与曲率半径（防止发卡弯折回自交/穿模）
-  const safeOff = new Float32Array(M);
-  for (let m = 0; m < M; m++) {
-    const kAbs = Math.abs(kS[m]);
-    const maxByWidth = Math.max(0.25, hwArr[m] - 1.65);
-    const maxByRadius = kAbs > 1e-4 ? 0.42 / kAbs : maxByWidth;
-    const lim = Math.min(3.8, maxByWidth, maxByRadius);
-    safeOff[m] = THREE.MathUtils.clamp(kS[m] * 420, -lim, lim);
-  }
-  const off = blur(safeOff, 20);
-  const laneK = blur(kS.map((k) => 1 - Math.min(1, Math.abs(k) * 180)), 20);
-  const rx = new Float32Array(M), rz = new Float32Array(M), lx = new Float32Array(M), lz = new Float32Array(M);
-  for (let m = 0; m < M; m++) { rx[m] = cx[m] + nx[m] * off[m]; rz[m] = cz[m] + nz[m] * off[m]; }
-  // 平滑行车线与高程，消除过弯折角和坡顶/坡底分段线性抖动
-  const sx = blur(rx, 8, 3), sz = blur(rz, 8, 3);
-  const posY = blur(cy, 4, 2);
-  const elevY = blur(cy, 8, 3);
-  const tx = new Float32Array(M), ty = new Float32Array(M), tz = new Float32Array(M);
-  const yawArr = new Float32Array(M);
-  for (let m = 0; m < M; m++) {
-    const a = (m - 4 + M) % M, b = (m + 4) % M;
-    const dx = sx[b] - sx[a], dz = sz[b] - sz[a];
-    const Lh = Math.hypot(dx, dz) || 1;
-    const a2 = (m - 6 + M) % M, b2 = (m + 6) % M;
-    const dy = (elevY[b2] - elevY[a2]) * (2 / 3);
-    const L3 = Math.hypot(dx, dy, dz) || 1;
-    tx[m] = dx / L3; ty[m] = dy / L3; tz[m] = dz / L3;
-    lx[m] = -dz / Lh; lz[m] = dx / Lh;
-    yawArr[m] = Math.atan2(tx[m], tz[m]);
-  }
-  // 带符号曲率：与 yaw = atan2(fwd.x, fwd.z) 符号一致（正 = 向 +X 转弯）
-  const kSigned = new Float32Array(M);
-  for (let m = 0; m < M; m++) {
-    const a = (m - 6 + M) % M, b = (m + 6) % M;
-    const dYaw = Math.atan2(Math.sin(yawArr[b] - yawArr[a]), Math.cos(yawArr[b] - yawArr[a]));
-    kSigned[m] = dYaw / (12 * step);
-  }
-  const kSignedS = blur(kSigned, 6, 2);
-  if (lx[0] * nx[0] + lz[0] * nz[0] < 0) for (let m = 0; m < M; m++) { lx[m] = -lx[m]; lz[m] = -lz[m]; }
-
+  const { sample, curvatureAt, steeringAt } = track.racingLine;
   const p = new THREE.Vector3(), fwd = new THREE.Vector3();
   const rearObj = new THREE.Object3D(), brakeObj = new THREE.Object3D(), sparkObj = new THREE.Object3D(), shadowObj = new THREE.Object3D();
   const brakeLocal = new THREE.Vector3(), sparkVel = new THREE.Vector3();
@@ -329,39 +269,62 @@ export function buildCars(scene, track, teams = TEAMS, brand = null) {
   const carFrustum = new THREE.Frustum();
   const projectionView = new THREE.Matrix4();
   const carBounds = new THREE.Sphere(new THREE.Vector3(), 3.5);
-  const visibleCars = new Uint16Array(n);
   const instanceData = new Map();
+  const nearCars = new Uint8Array(n);
+  let distantCars;
   let clockT = 0;
 
-  // Physics, sound and the driver picker always use the full grid. Only pack
-  // the draw buffers, after physics has rewritten every matrix in grid order.
-  function cullCars(camera, detailedDriver) {
-    if (detailedDriver >= 0) {
-      const helmet = glbActive ? glbHelmetMesh : inst.helmet;
-      const visor = glbActive ? glbVisorMesh : inst.visor;
-      helmet.setMatrixAt(detailedDriver, zeroMat);
-      visor.setMatrixAt(detailedDriver, zeroMat);
+  // Physics and sound use all cars. Build spinning wheel transforms only
+  // for cars that are visible and large enough to resolve the wheel hubs.
+  function writeDetail(car, slot, index, withDriver) {
+    for (const mesh of glbBodyMeshes) mesh.setMatrixAt(slot, car.g.matrix);
+    if (withDriver) {
+      glbHelmetMesh.setMatrixAt(slot, zeroMat);
+      glbVisorMesh.setMatrixAt(slot, zeroMat);
     }
-    if (!glbActive) return;
+    spinMat.makeRotationX(car.wheelSpin);
+    steerMat.makeRotationY(car.steer);
+    for (const key in glbWheels) {
+      localMat.makeTranslation(...wheelPosArr[key]);
+      tmpMat.multiplyMatrices(car.g.matrix, localMat);
+      if (key === 'fl' || key === 'fr') tmpMat.multiply(steerMat);
+      tmpMat.multiply(spinMat);
+      const wheel = glbWheels[key];
+      for (const part in wheel) wheel[part].setMatrixAt(slot, tmpMat);
+    }
+    for (const [attribute, original] of instanceData) attribute.copyAt(slot, original, index);
+  }
+
+  function cullCars(camera, detailedDriver) {
+    if (!glbActive) {
+      if (detailedDriver >= 0) {
+        inst.helmet.setMatrixAt(detailedDriver, zeroMat);
+        inst.visor.setMatrixAt(detailedDriver, zeroMat);
+      }
+      return;
+    }
     camera.updateMatrixWorld();
     carFrustum.setFromProjectionMatrix(projectionView.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse));
-    let count = 0;
+    // Perspective scaling keeps telephoto TV shots detailed. Hysteresis
+    // prevents repeated swaps when the camera hovers near the boundary.
+    const range = 52 * camera.projectionMatrix.elements[5];
+    let near = 0, far = 0;
     for (let i = 0; i < n; i++) {
-      carBounds.center.copy(cars[i].pos);
-      if (carFrustum.intersectsSphere(carBounds)) visibleCars[count++] = i;
+      const car = cars[i];
+      carBounds.center.copy(car.pos);
+      if (!carFrustum.intersectsSphere(carBounds)) continue;
+      const limit = nearCars[i] ? range * 1.15 : range;
+      const detail = i === detailedDriver || camera.position.distanceToSquared(car.pos) < limit * limit;
+      nearCars[i] = detail;
+      if (detail) writeDetail(car, near++, i, i === detailedDriver);
+      else distantCars.write(far++, i, car.g.matrix);
     }
+    distantCars.finish(far);
     for (const mesh of glbObjs) {
-      mesh.count = count;
-      const matrices = mesh.instanceMatrix.array;
-      for (let slot = 0; slot < count; slot++) {
-        const src = visibleCars[slot] * 16;
-        if (src !== slot * 16) matrices.copyWithin(slot * 16, src, src + 16);
-      }
+      mesh.count = near;
+      if (near) mesh.instanceMatrix.needsUpdate = true;
     }
-    for (const [attribute, original] of instanceData) {
-      for (let slot = 0; slot < count; slot++) attribute.copyAt(slot, original, visibleCars[slot]);
-      attribute.needsUpdate = true;
-    }
+    if (near) for (const attr of instanceData.keys()) attr.needsUpdate = true;
   }
 
   // 异步加载高精度 CC BY 4.0 Formula F226 现成 3D 模型（529 KB），就绪后无缝替换程序化赛车几何
@@ -457,8 +420,7 @@ export function buildCars(scene, track, teams = TEAMS, brand = null) {
       glbRearLight = new THREE.InstancedMesh(data.body.redlight, glbMats.redlight, n);
       glbRearLight.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
       glbRearLight.frustumCulled = false;
-      scene.add(glbRearLight);
-      glbObjs.push(glbRearLight);
+      scene.add(glbRearLight); // Both levels share the same rear lights.
     }
 
     // 独立 4 轮（fl / fr / rl / rr）— 轮胎、轮毂盖、金属轮圈、碳纤维件、倍耐力胎壁色带
@@ -493,48 +455,20 @@ export function buildCars(scene, track, teams = TEAMS, brand = null) {
       }
     }
     wheelPosArr = data.WHEEL_POS;
+    shadowMesh.material.map = carShadowTex(wheelPosArr);
     wheelRadius = data.wheelRadius || 0.36;
     brakeOffset = data.brakePos || [0.80, 0.34, 1.62];
     if (data.wheelPos) glbAnchors.wheelPos = data.wheelPos;
     if (data.cockpitEye) glbAnchors.cockpitEye = data.cockpitEye;
     glbAnchors.helmetPos = helmetAnchor;
+    distantCars = createDistantCars(scene, data, glbMats.paint, n);
+    scene.remove(brakeMesh);
     glbActive = true;
     window.__f1CarGLB = { loaded: true, tris: data.totalTris, paintSize: data.paintSize, wheelPos: data.WHEEL_POS };
   }).catch((err) => {
     window.__f1CarGLB = { loaded: false, error: String(err) };
   });
 
-  const cr = (arr, m0, m1, m2, m3, t) => {
-    const t2 = t * t, t3 = t2 * t;
-    return 0.5 * (
-      (2 * arr[m1]) +
-      (-arr[m0] + arr[m2]) * t +
-      (2 * arr[m0] - 5 * arr[m1] + 4 * arr[m2] - arr[m3]) * t2 +
-      (-arr[m0] + 3 * arr[m1] - 3 * arr[m2] + arr[m3]) * t3
-    );
-  };
-  const sample = (s, lane, out, dir) => {
-    const f = (((s % track.total) + track.total) % track.total) / step;
-    const m1 = Math.floor(f) % M, m0 = (m1 - 1 + M) % M, m2 = (m1 + 1) % M, m3 = (m1 + 2) % M, t = f - Math.floor(f);
-    const hwM = hwArr[m1] + (hwArr[m2] - hwArr[m1]) * t;
-    const baseOff = off[m1] + (off[m2] - off[m1]) * t;
-    const rawL = lane * (laneK[m1] + (laneK[m2] - laneK[m1]) * t);
-    const maxLat = Math.max(0.25, hwM - 1.45);
-    const clampedTotal = THREE.MathUtils.clamp(baseOff + rawL, -maxLat, maxLat);
-    const L = clampedTotal - baseOff;
-    out.set(
-      cr(sx, m0, m1, m2, m3, t) + cr(lx, m0, m1, m2, m3, t) * L,
-      cr(posY, m0, m1, m2, m3, t) + 0.2,
-      cr(sz, m0, m1, m2, m3, t) + cr(lz, m0, m1, m2, m3, t) * L,
-    );
-    dir.set(cr(tx, m0, m1, m2, m3, t), cr(ty, m0, m1, m2, m3, t), cr(tz, m0, m1, m2, m3, t)).normalize();
-    return Math.abs(kS[m1] + (kS[m2] - kS[m1]) * t);
-  };
-  const sampleSignedCurv = (s) => {
-    const f = (((s % track.total) + track.total) % track.total) / step;
-    const m = Math.floor(f) % M, n2 = (m + 1) % M, t = f - Math.floor(f);
-    return kSignedS[m] + (kSignedS[n2] - kSignedS[m]) * t;
-  };
   const gearFromSpeed = (v) => {
     const kmh = v * 3.6;
     if (kmh < 85) return 1;
@@ -547,7 +481,6 @@ export function buildCars(scene, track, teams = TEAMS, brand = null) {
     return 8;
   };
 
-  sample(0, 0, p, fwd);
   return {
     list: cars,
     cullCars,
@@ -588,7 +521,7 @@ export function buildCars(scene, track, teams = TEAMS, brand = null) {
 
         // 目标速度：看前方 32 m 内最急弯道，结合车队速度系数与雨天抓地衰减
         let kMax = 0;
-        for (let d = 0; d <= 32; d += 8) kMax = Math.max(kMax, sample(c.s + d, c.lane, p, fwd));
+        for (let d = 0; d <= 32; d += 8) kMax = Math.max(kMax, Math.abs(curvatureAt(c.s + d)));
         const vBase = THREE.MathUtils.lerp(95 - wet * 11, 37 - wet * 7, Math.pow(Math.min(1, kMax / 0.011), 0.72));
         const vTarget = vBase * pace;
 
@@ -601,7 +534,7 @@ export function buildCars(scene, track, teams = TEAMS, brand = null) {
             const ds = ((o.s - c.s) % track.total + track.total) % track.total;
             if (ds > 2 && ds < 30 && Math.abs(o.lane - c.lane) < 1.65 && (c.v > o.v - 0.5 || (o.team.pace ?? 1) < pace)) {
               const side = o.lane > 0 ? -1 : 1;
-              overtakeTarget = THREE.MathUtils.clamp(o.lane + side * 2.25, -3.2, 3.2);
+              overtakeTarget = THREE.MathUtils.clamp(o.lane + side * 2.25, -MAX_LANE_OFFSET, MAX_LANE_OFFSET);
               break;
             }
           }
@@ -627,7 +560,7 @@ export function buildCars(scene, track, teams = TEAMS, brand = null) {
         c.drsAngle += (drsTarget - c.drsAngle) * damp(10);
 
         sample(c.s, c.lane, p, fwd);
-        const signedCurv = sampleSignedCurv(c.s);
+        const signedCurv = steeringAt(c.s);
         const gLat = (c.v * c.v * signedCurv) / 9.81;
         c.gForce = Math.min(6.5, Math.abs(gLat));
 
@@ -654,7 +587,6 @@ export function buildCars(scene, track, teams = TEAMS, brand = null) {
         c.g.position.copy(bodyObj.position);
         c.g.rotation.copy(bodyObj.rotation);
         c.g.matrix.copy(bodyObj.matrix);
-        for (const im of glbActive ? glbBodyMeshes : bodyInst) im.setMatrixAt(i, bodyObj.matrix);
 
         // 车底接触阴影（紧贴沥青表面上方，不跟随侧倾/点头）
         shadowObj.position.set(p.x, p.y - 0.018, p.z);
@@ -663,24 +595,9 @@ export function buildCars(scene, track, teams = TEAMS, brand = null) {
         shadowMesh.setMatrixAt(i, shadowObj.matrix);
 
         // 独立前轮（带转向与滚动）与后轮（仅滚动）
-        spinMat.makeRotationX(c.wheelSpin);
-        steerMat.makeRotationY(c.steer);
-        if (glbActive && glbWheels) {
-          for (const wk of ['fl', 'fr']) {
-            const wp = wheelPosArr[wk];
-            localMat.makeTranslation(wp[0], wp[1], wp[2]);
-            tmpMat.multiplyMatrices(bodyObj.matrix, localMat).multiply(steerMat).multiply(spinMat);
-            const ws = glbWheels[wk];
-            for (const part in ws) ws[part].setMatrixAt(i, tmpMat);
-          }
-          for (const wk of ['rl', 'rr']) {
-            const wp = wheelPosArr[wk];
-            localMat.makeTranslation(wp[0], wp[1], wp[2]);
-            tmpMat.multiplyMatrices(bodyObj.matrix, localMat).multiply(spinMat);
-            const ws = glbWheels[wk];
-            for (const part in ws) ws[part].setMatrixAt(i, tmpMat);
-          }
-        } else {
+        if (!glbActive) {
+          for (const im of bodyInst) im.setMatrixAt(i, bodyObj.matrix);
+          spinMat.makeRotationX(c.wheelSpin);
           // 可动 DRS 尾翼襟翼（绕局部铰链 X 轴向上掀开）
           localMat.makeTranslation(dhx, dhy, dhz);
           steerMat.makeRotationX(c.drsAngle);
@@ -710,13 +627,11 @@ export function buildCars(scene, track, teams = TEAMS, brand = null) {
           }
         }
 
-        // ERS 能量回收 / 雨灯（F226 使用柔和制动增亮，避免共享材质频闪影响整排赛车与泛光）
-        const ersFlash = c.braking > 0.15 || glowNight > 0.25 || wet > 0.15;
-        const pulse = ersFlash ? (Math.sin(clockT * 25 + i * 1.7) > 0 ? 1.45 : 0.45) : 1;
-        if (glbActive && glbRearLight) {
-          glbMats.redlight.emissiveIntensity = glowNight > 0.25 || wet > 0.15 ? 4.2 : 3.2;
+        if (glbRearLight) {
           glbRearLight.setMatrixAt(i, bodyObj.matrix);
         } else {
+          const ersFlash = c.braking > 0.15 || glowNight > 0.25 || wet > 0.15;
+          const pulse = ersFlash ? (Math.sin(clockT * 25 + i * 1.7) > 0 ? 1.45 : 0.45) : 1;
           rearObj.position.copy(bodyObj.position);
           rearObj.rotation.copy(bodyObj.rotation);
           rearObj.scale.setScalar(pulse);
@@ -724,21 +639,23 @@ export function buildCars(scene, track, teams = TEAMS, brand = null) {
           rear.setMatrixAt(i, rearObj.matrix);
         }
 
-        // 前轮刹车盘红热（仅程序化开放轮毂使用，F226 为封闭气动轮毂盖，避免叠加圆盘穿出闪动）
-        const bScale = !glbActive && c.braking > 0.12 ? 0.55 + c.braking * 0.65 : 0;
-        if (bScale > 0) col.set('#ff3a00').lerp(brakeHot, c.braking);
-        for (let side = 0; side < 2; side++) {
-          const bi = i * 2 + side;
-          if (bScale > 0) {
-            brakeLocal.set(side ? -brakeOffset[0] : brakeOffset[0], brakeOffset[1], brakeOffset[2]).applyMatrix4(bodyObj.matrix);
-            brakeObj.position.copy(brakeLocal);
-            brakeObj.rotation.copy(bodyObj.rotation);
-            brakeObj.scale.setScalar(bScale);
-            brakeObj.updateMatrix();
-            brakeMesh.setMatrixAt(bi, brakeObj.matrix);
-            brakeMesh.setColorAt(bi, col);
-          } else {
-            brakeMesh.setMatrixAt(bi, zeroMat);
+        if (!glbActive) {
+          // 前轮刹车盘红热（仅程序化开放轮毂使用，F226 为封闭气动轮毂盖，避免叠加圆盘穿出闪动）
+          const bScale = c.braking > 0.12 ? 0.55 + c.braking * 0.65 : 0;
+          if (bScale > 0) col.set('#ff3a00').lerp(brakeHot, c.braking);
+          for (let side = 0; side < 2; side++) {
+            const bi = i * 2 + side;
+            if (bScale > 0) {
+              brakeLocal.set(side ? -brakeOffset[0] : brakeOffset[0], brakeOffset[1], brakeOffset[2]).applyMatrix4(bodyObj.matrix);
+              brakeObj.position.copy(brakeLocal);
+              brakeObj.rotation.copy(bodyObj.rotation);
+              brakeObj.scale.setScalar(bScale);
+              brakeObj.updateMatrix();
+              brakeMesh.setMatrixAt(bi, brakeObj.matrix);
+              brakeMesh.setColorAt(bi, col);
+            } else {
+              brakeMesh.setMatrixAt(bi, zeroMat);
+            }
           }
         }
 
@@ -750,9 +667,10 @@ export function buildCars(scene, track, teams = TEAMS, brand = null) {
           sp.x = p.x - fwd.x * 2.1 + (Math.random() - 0.5) * 0.3;
           sp.y = p.y + 0.08;
           sp.z = p.z - fwd.z * 2.1 + (Math.random() - 0.5) * 0.3;
-          sp.vx = -fwd.x * c.v * 0.32 + (Math.random() - 0.5) * 3.5;
-          sp.vy = 1.2 + Math.random() * 2.4;
-          sp.vz = -fwd.z * c.v * 0.32 + (Math.random() - 0.5) * 3.5;
+          const speed = c.v * (0.42 + Math.random() * 0.28);
+          sp.vx = fwd.x * speed + (Math.random() - 0.5) * 5;
+          sp.vy = fwd.y * speed + 0.8 + Math.random() * 1.9;
+          sp.vz = fwd.z * speed + (Math.random() - 0.5) * 5;
           sp.maxLife = 0.16 + Math.random() * 0.14;
           sp.life = sp.maxLife;
           sp.dead = false;
@@ -777,18 +695,16 @@ export function buildCars(scene, track, teams = TEAMS, brand = null) {
       }
 
       if (stepDt > 0) {
-        let sparkDirty = false;
+        let liveSparks = 0;
         for (let i = 0; i < MAX_SPARKS; i++) {
           const sp = sparks[i];
           if (sp.dead) continue;
-          sparkDirty = true;
           sp.life -= stepDt;
           if (sp.life <= 0) {
             sp.dead = true;
-            sparkMesh.setMatrixAt(i, zeroMat);
             continue;
           }
-          sp.vy -= 14 * stepDt;
+          sp.vy -= 9.81 * stepDt;
           sp.x += sp.vx * stepDt;
           sp.y += sp.vy * stepDt;
           sp.z += sp.vz * stepDt;
@@ -796,26 +712,24 @@ export function buildCars(scene, track, teams = TEAMS, brand = null) {
           sparkVel.set(sp.x + sp.vx, sp.y + sp.vy, sp.z + sp.vz);
           sparkObj.lookAt(sparkVel);
           const k = sp.life / sp.maxLife;
-          sparkObj.scale.set(k, k, 0.5 + k * 0.9);
+          sparkObj.scale.set(k, k, 0.2 + k * 0.8);
           sparkObj.updateMatrix();
-          sparkMesh.setMatrixAt(i, sparkObj.matrix);
+          sparkMesh.setColorAt(liveSparks, col.lerpColors(sparkEmber, sparkCore, k).multiplyScalar(k * 2));
+          sparkMesh.setMatrixAt(liveSparks++, sparkObj.matrix);
         }
-        if (sparkDirty) sparkMesh.instanceMatrix.needsUpdate = true;
+        sparkMesh.count = liveSparks;
+        if (liveSparks) sparkMesh.instanceMatrix.needsUpdate = sparkMesh.instanceColor.needsUpdate = true;
 
         if (sprayMesh && (wet > 0.15 || sprayActive)) {
-          let anyAlive = false;
-          let sprayDirty = false;
+          let liveSprays = 0;
           for (let i = 0; i < MAX_SPRAYS; i++) {
             const sy = sprays[i];
             if (sy.dead) continue;
-            sprayDirty = true;
             sy.life -= stepDt;
             if (sy.life <= 0) {
               sy.dead = true;
-              sprayMesh.setMatrixAt(i, zeroMat);
               continue;
             }
-            anyAlive = true;
             const age = 1 - sy.life / sy.maxLife;
             sy.vy = Math.max(0.2, sy.vy - 2.2 * stepDt);
             sy.x += sy.vx * stepDt;
@@ -825,35 +739,32 @@ export function buildCars(scene, track, teams = TEAMS, brand = null) {
             const sc = sy.size * (0.6 + age * 2.1) * Math.min(1, sy.life * 4.5);
             sprayObj.scale.set(sc, sc * 0.85, sc);
             sprayObj.updateMatrix();
-            sprayMesh.setMatrixAt(i, sprayObj.matrix);
+            sprayMesh.setMatrixAt(liveSprays++, sprayObj.matrix);
           }
-          sprayActive = anyAlive;
-          if (!anyAlive && wet <= 0.15) sprayMesh.visible = false;
-          if (sprayDirty) sprayMesh.instanceMatrix.needsUpdate = true;
+          sprayMesh.count = liveSprays;
+          sprayActive = liveSprays > 0;
+          sprayMesh.visible = sprayActive;
+          if (sprayActive) sprayMesh.instanceMatrix.needsUpdate = true;
         }
       }
 
-      if (glbActive) {
-        for (const im of glbBodyMeshes) im.instanceMatrix.needsUpdate = true;
-        if (glbRearLight) glbRearLight.instanceMatrix.needsUpdate = true;
-        if (glbWheels) {
-          for (const wk of ['fl', 'fr', 'rl', 'rr']) {
-            const ws = glbWheels[wk];
-            for (const part in ws) ws[part].instanceMatrix.needsUpdate = true;
-          }
-        }
+      if (glbRearLight) {
+        glbMats.redlight.emissiveIntensity = glowNight > 0.25 || wet > 0.15 ? 4.2 : 3.2;
+        glbRearLight.instanceMatrix.needsUpdate = true;
       } else {
+        rear.instanceMatrix.needsUpdate = true;
+      }
+      if (!glbActive) {
         for (const im of bodyInst) im.instanceMatrix.needsUpdate = true;
         drsMesh.instanceMatrix.needsUpdate = true;
         for (const k of wheelKeys) {
           frontWheels[k].instanceMatrix.needsUpdate = true;
           rearWheels[k].instanceMatrix.needsUpdate = true;
         }
-        rear.instanceMatrix.needsUpdate = true;
+        brakeMesh.instanceMatrix.needsUpdate = true;
+        brakeMesh.instanceColor.needsUpdate = true;
       }
       shadowMesh.instanceMatrix.needsUpdate = true;
-      brakeMesh.instanceMatrix.needsUpdate = true;
-      if (brakeMesh.instanceColor) brakeMesh.instanceColor.needsUpdate = true;
     },
   };
 }

@@ -29,13 +29,14 @@ async function start() {
     prefetchPending = true;
     const queueIdle = () => {
       if (switching || !others.length) { prefetchPending = false; return; }
-      if (document.hidden) {
+      if (document.hidden || !active.isIdle()) {
         prefetchTimer = window.setTimeout(queueIdle, 1500);
         return;
       }
       const loadNext = async () => {
         try {
-          if (!switching && others.length) await prefetchCircuit(others.shift());
+          // Input can resume between scheduling and the idle callback.
+          if (!switching && !document.hidden && active.isIdle() && others.length) await prefetchCircuit(others.shift());
         } catch {
           // 单个模块失败后继续预取队列。
         } finally {

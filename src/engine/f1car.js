@@ -467,30 +467,38 @@ export function carbonTexture() {
   return tex;
 }
 
-let shadowTexCache = null;
-/** 车底柔和椭圆接触阴影纹理 */
-export function carShadowTex() {
-  if (shadowTexCache) return shadowTexCache;
+// One transparent quad for the floor, diffuser, wings and all four tyres.
+// Canvas coordinates follow the local X/Z axes of the 3.2 x 6.6 m plane.
+const contactMaps = new WeakMap();
+export function carShadowTex(wheels = WHEEL_POS) {
+  if (contactMaps.has(wheels)) return contactMaps.get(wheels);
   const c = document.createElement('canvas');
-  c.width = 256; c.height = 512;
+  c.width = 256; c.height = 528;
   const g = c.getContext('2d');
-  g.clearRect(0, 0, 256, 512);
-  g.save();
-  g.translate(128, 256);
-  g.scale(1, 2.0);
-  const grad = g.createRadialGradient(0, 0, 18, 0, 0, 118);
-  grad.addColorStop(0, 'rgba(0,0,0,0.72)');
-  grad.addColorStop(0.45, 'rgba(0,0,0,0.46)');
-  grad.addColorStop(0.78, 'rgba(0,0,0,0.16)');
-  grad.addColorStop(1, 'rgba(0,0,0,0)');
-  g.fillStyle = grad;
-  g.beginPath();
-  g.arc(0, 0, 118, 0, Math.PI * 2);
-  g.fill();
-  g.restore();
+  g.translate(c.width / 2, c.height / 2);
+  g.scale(80, 80);
+  function patch(x, z, rx, rz, strength) {
+    g.save();
+    g.translate(x, z);
+    g.scale(rx, rz);
+    const shade = g.createRadialGradient(0, 0, 0, 0, 0, 1);
+    for (const [u, a] of [[0, 1], [0.42, 0.84], [0.75, 0.25], [1, 0]]) {
+      shade.addColorStop(u, `rgba(3,5,9,${strength * a})`);
+    }
+    g.fillStyle = shade;
+    g.fillRect(-1, -1, 2, 2);
+    g.restore();
+  }
+  patch(0, -0.25, 1.54, 2.85, 0.75);
+  patch(0, -0.48, 1.11, 2.46, 0.81);
+  patch(0, -2.12, 1.16, 0.95, 0.66);
+  patch(0, 2.35, 1.21, 0.68, 0.60);
+  for (const [x, , z] of Object.values(wheels)) {
+    patch(x, z, 0.53, 0.76, 0.70);
+    patch(x, z, 0.30, 0.35, 1);
+  }
   const tex = new THREE.CanvasTexture(c);
-  tex.needsUpdate = true;
-  shadowTexCache = tex;
+  contactMaps.set(wheels, tex);
   return tex;
 }
 

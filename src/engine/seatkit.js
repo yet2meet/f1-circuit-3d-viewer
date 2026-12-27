@@ -51,7 +51,20 @@ export function seatGeometry() {
   const merged = mergeGeometries([shell, armL, armR, legL, legR].map(normalizeSeatGeo), false);
   merged.computeBoundingBox();
   merged.computeBoundingSphere();
-  seatShells.set(merged, shell);
+  // Keep both faces of the pan and back. End caps, arms and supports are
+  // sub-pixel in the moving track camera (eight triangles per seat).
+  const raceShell = new THREE.BufferGeometry();
+  const positions = [];
+  for (const i of [0, 1, 2, 4, 5, 6]) {
+    const [z, y] = profile[i];
+    positions.push(-0.20, y, z, 0.20, y, z);
+  }
+  raceShell.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+  const indices = [];
+  for (const i of [0, 2, 6, 8]) indices.push(i, i + 1, i + 2, i + 1, i + 3, i + 2);
+  raceShell.setIndex(indices);
+  raceShell.computeVertexNormals();
+  seatShells.set(merged, raceShell);
   return merged;
 }
 

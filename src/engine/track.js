@@ -4,6 +4,8 @@ import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { asGround } from './osm.js';
 import { groundDetail } from './textures.js';
 import { createBarrierBannerTexture } from './sponsors.js';
+import { createRacingLine } from './racing-line.js';
+import { buildTrackWear } from './track-wear.js';
 import { buildRoadbed } from './track-bed.js';
 
 export const HW = 7.5; // 上海赛道半宽（真实路面宽约 13–15 m）；其他赛道由档案的 hw 指定
@@ -90,6 +92,7 @@ export function buildTrack(scene, cfg) {
 
   const track = {
     path, pts, tan: path.tan, nor: path.nor, dist: path.dist, total: path.total, N, curv, gwL, gwR, pitZone, pitLeft, hw: HW, widthAt,
+    pitDistance: _pitD,
     nearest(x, z) {
       let best = 0, bd = Infinity;
       for (let i = 0; i < N; i++) {
@@ -165,65 +168,8 @@ export function buildTrack(scene, cfg) {
   g.add(asGround(asphalt, -1.2));
   if (cfg.groundHeight) asphalt.material.depthWrite = true;
 
-  // 动态赛车线橡胶痕 & 重刹抱死胎痕叠加层（依据曲率与入弯减速区调制透明度）
-  {
-    const rubberGeo = ribbon(path, { offA: i => widthAt(i) * 0.72, offB: i => -widthAt(i) * 0.72, y: 0.172, uv: 20, heightAt: surfaceHeight, skip: skipScenery });
-    const count = rubberGeo.attributes.position.count;
-    const rgba = new Float32Array(count * 4);
-    const numRows = Math.floor(count / 2);
-    for (let r = 0; r < numRows; r++) {
-      const i = r % N;
-      const kAbs = Math.abs(curv[i]);
-      // 检查前方入弯曲率增长（重刹区）
-      const ahead = Math.abs(curv[(i + 10) % N]);
-      const ahead2 = Math.abs(curv[(i + 20) % N]);
-      const braking = Math.max(0, (Math.max(ahead, ahead2) - kAbs) * 180);
-      const apexLoad = THREE.MathUtils.clamp((kAbs - 0.0025) * 130, 0, 1);
-      const alpha = THREE.MathUtils.clamp(0.14 + apexLoad * 0.42 + braking * 0.32, 0.1, 0.72);
-      // 偏向弯心侧加深
-      const sideBias = curv[i] > 0 ? 0.12 : curv[i] < 0 ? -0.12 : 0;
-      const aL = THREE.MathUtils.clamp(alpha * (0.85 + sideBias), 0.08, 0.78);
-      const aR = THREE.MathUtils.clamp(alpha * (0.85 - sideBias), 0.08, 0.78);
-      const base = r * 8;
-      // Left vertex
-      rgba[base] = 1; rgba[base + 1] = 1; rgba[base + 2] = 1; rgba[base + 3] = aL;
-      // Right vertex
-      rgba[base + 4] = 1; rgba[base + 5] = 1; rgba[base + 6] = 1; rgba[base + 7] = aR;
-    }
-    rubberGeo.setAttribute('color', new THREE.Float32BufferAttribute(rgba, 4));
-    const rubberTex = canvasTex(128, 128, (c, w, h) => {
-      c.clearRect(0, 0, w, h);
-      const grad = c.createLinearGradient(0, 0, 0, h);
-      grad.addColorStop(0.0, 'rgba(0,0,0,0)');
-      grad.addColorStop(0.28, 'rgba(8,10,12,0.55)');
-      grad.addColorStop(0.5, 'rgba(5,6,8,0.85)');
-      grad.addColorStop(0.72, 'rgba(8,10,12,0.55)');
-      grad.addColorStop(1.0, 'rgba(0,0,0,0)');
-      c.fillStyle = grad;
-      c.fillRect(0, 0, w, h);
-      // 细微刹车纵痕
-      c.fillStyle = 'rgba(0,0,0,0.28)';
-      for (let s = 0; s < 14; s++) {
-        c.fillRect(Math.random() * w, h * (0.22 + Math.random() * 0.56), 14 + Math.random() * 44, 1.5);
-      }
-    }, [1, 1]);
-    const rubberMat = new THREE.MeshStandardMaterial({
-      color: '#101216',
-      map: rubberTex,
-      vertexColors: true,
-      transparent: true,
-      opacity: 0.62,
-      roughness: 0.52,
-      metalness: 0.05,
-      depthWrite: false,
-      polygonOffset: true,
-      polygonOffsetFactor: -1,
-      polygonOffsetUnits: -1,
-    });
-    const rubberMesh = asGround(new THREE.Mesh(rubberGeo, rubberMat), -1.12);
-    rubberMesh.name = 'racing-line-rubber';
-    g.add(rubberMesh);
-  }
+  track.racingLine = createRacingLine(track);
+  g.add(buildTrackWear(track));
 
   // 白色边线
   const lineMat = std('#f4f4f4', { roughness: 0.6 }, 0.9);
@@ -396,6 +342,7 @@ export function buildTrack(scene, cfg) {
   // 防护网：菱形金属网纹理（每米 4 格）+ 鹅颈立柱 + 顶部斜向挑檐网
   const meshTex = fenceTexture();
   const fenceMat = new THREE.MeshStandardMaterial({ color: '#c3c9d1', alphaMap: meshTex, transparent: true, side: THREE.DoubleSide, depthWrite: false, metalness: 0.6, roughness: 0.4 });
+  fenceMat.forceSinglePass = true; // A fence is a single sheet with no inner surface.
   const FH = 3.4, armLen = 1.0, armTilt = 0.6;
   const armDx = armLen * Math.cos(armTilt), armDy = armLen * Math.sin(armTilt);
   g.add(new THREE.Mesh(wall(path, { off: off(1, WG + 0.2, gwL), h: FH, y: 1.3, to: N, skip: i => barrierSkip(i, 1), uv: 1 }), fenceMat));

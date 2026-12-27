@@ -8,20 +8,19 @@ import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 
 let _cachedPromise = null;
 
-/** De-quantize & transform a mesh geometry into plain non-indexed Float32 attributes. */
+/** Keep the GLB indices so adjacent triangles share transformed vertices. */
 function extractFloatGeo(mesh, worldMat, origin = null) {
   const src = mesh.geometry;
   if (!src?.attributes?.position) return null;
 
-  const nonIdx = src.index ? src.toNonIndexed() : src;
-  const posAttr = nonIdx.attributes.position;
+  const posAttr = src.attributes.position;
   const count = posAttr.count;
   const posArr = new Float32Array(count * 3);
   const nrmArr = new Float32Array(count * 3);
 
   const v = new THREE.Vector3();
   const nrmMat = new THREE.Matrix3().getNormalMatrix(worldMat);
-  const nrmAttr = nonIdx.attributes.normal;
+  const nrmAttr = src.attributes.normal;
   const ox = origin ? origin.x : 0;
   const oy = origin ? origin.y : 0;
   const oz = origin ? origin.z : 0;
@@ -49,11 +48,11 @@ function extractFloatGeo(mesh, worldMat, origin = null) {
   }
 
   const g = new THREE.BufferGeometry();
+  g.setIndex(src.index ? src.index.clone() : Array.from({ length: count }, (_, i) => i));
   g.setAttribute('position', new THREE.BufferAttribute(posArr, 3));
   if (nrmAttr) g.setAttribute('normal', new THREE.BufferAttribute(nrmArr, 3));
   else g.computeVertexNormals();
   g.setAttribute('uv', new THREE.BufferAttribute(uvArr, 2));
-  if (nonIdx !== src) nonIdx.dispose();
   return g;
 }
 
@@ -243,7 +242,7 @@ export function loadF1CarGLB(url = './models/f226.glb') {
             if (WHEEL_NAMES.has(gName) && wheelCenters[gName]) {
               const g = extractFloatGeo(obj, obj.matrixWorld, wheelCenters[gName]);
               if (!g) return;
-              totalTris += g.attributes.position.count / 3;
+              totalTris += g.index.count / 3;
               const wb = wheelBuckets[gName];
               if (bucketKey === 'tyre') wb.tyre.push(g);
               else if (bucketKey === 'cover') wb.cover.push(g);
@@ -255,7 +254,7 @@ export function loadF1CarGLB(url = './models/f226.glb') {
               // Fit the removable seat insert inside the F226 cockpit tub.
               // Its original 294 mm opening intersects both sleeves.
               if (obj.name === 'Object_111') g.scale(1.23, 1, 1);
-              totalTris += g.attributes.position.count / 3;
+              totalTris += g.index.count / 3;
               const target = bodyBuckets[bucketKey] || bodyBuckets.carbon;
               target.push(g);
             }

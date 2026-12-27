@@ -10,6 +10,7 @@ import { HW } from '../../engine/track.js';
 import { groundDetail } from '../../engine/textures.js';
 import { screenAtlas, screenGeo } from '../../kits/pitscreens.js';
 import { crewGeo } from '../../kits/garagekit.js';
+import { indexPath } from '../../kits/circuit-kit.js';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 
 const UP = new THREE.Vector3(0, 1, 0);
@@ -42,6 +43,16 @@ export function buildVenue(scene, track, pitb) {
   const pitPts = pitCurve.getSpacedPoints(Math.round(pitCurve.getLength() / 2));
   const pit = makePath(pitPts, false);
   const N = pit.N;
+  // 从汇入点往回找墙尾，避开主直道中段的局部收窄，给信号灯牌留半米。
+  const raceAt = indexPath(track.pts, true);
+  const wallOffset = 6.35;
+  const i0 = Math.round(N * 0.12);
+  let i1 = N - 1;
+  for (; i1 > i0; i1--) {
+    const edge = pit.pts[i1].clone().addScaledVector(pit.nor[i1], wallOffset);
+    const hit = raceAt(edge.x, edge.z);
+    if (!hit || hit.d >= track.widthAt(hit.i) + 0.5) break;
+  }
   // 维修通道在车库前加宽到车库门（工作区），其余路段 12 m
   const toGarage = pit.pts.map((pt) => {
     const d = pt.clone().sub(pitb.front).dot(pitb.f); // 离维修楼正面的距离
@@ -49,12 +60,13 @@ export function buildVenue(scene, track, pitb) {
     return Math.abs(along) < pitb.L / 2 + 4 && d > 0 && d < 22 ? d : null;
   });
   const offB = (i) => (toGarage[i] !== null ? -toGarage[i] : -6);
-  const pitAsphalt = new THREE.Mesh(ribbon(pit, { offA: 6, offB: (i) => offB(i) - 0.2, y: 0.14 }), groundDetail(std('#3b3e44', { roughness: 0.9 }, 0.55), 'asphalt', { size: 3, k: 0.7, mk: 0.12 }));
+  // 墙后收窄快车道，避免出口铺装和分界线一直延伸到主直道另一侧。
+  const exitEdge = i => THREE.MathUtils.lerp(6, -2, THREE.MathUtils.smoothstep(pit.dist[i], pit.dist[i1], pit.total));
+  const pitAsphalt = new THREE.Mesh(ribbon(pit, { offA: exitEdge, offB: (i) => offB(i) - 0.2, y: 0.14 }), groundDetail(std('#3b3e44', { roughness: 0.9 }, 0.55), 'asphalt', { size: 3, k: 0.7, mk: 0.12 }));
   g.add(asGround(pitAsphalt, -1.15));
-  g.add(asGround(new THREE.Mesh(ribbon(pit, { offA: 5.75, offB: 5.45, y: 0.16 }), lineMat), -1.0));
+  g.add(asGround(new THREE.Mesh(ribbon(pit, { offA: i => exitEdge(i) - 0.25, offB: i => exitEdge(i) - 0.55, y: 0.16 }), lineMat), -1.0));
   // 快车道 / 工作区分界线（实线）
   g.add(asGround(new THREE.Mesh(ribbon(pit, { offA: (i) => (toGarage[i] !== null ? -1.0 : -5.45), offB: (i) => (toGarage[i] !== null ? -1.3 : -5.75), y: 0.16 }), lineMat), -1.0));
-  const i0 = Math.round(N * 0.12), i1 = Math.round(N * 0.9);
   // 限速线（入口、出口各一条，横跨维修通道）
   const signTex = canvasTex(128, 128, (cx, w, h) => {
     cx.fillStyle = '#ffffff'; cx.beginPath(); cx.arc(64, 64, 62, 0, 7); cx.fill();
@@ -62,7 +74,7 @@ export function buildVenue(scene, track, pitb) {
     cx.fillStyle = '#111'; cx.font = 'bold 54px Arial, sans-serif'; cx.textAlign = 'center'; cx.textBaseline = 'middle'; cx.fillText('80', 64, 68);
   });
   const signMat = floodlit(new THREE.MeshStandardMaterial({ map: signTex, transparent: true, alphaTest: 0.5, side: THREE.DoubleSide }), 0.9);
-  for (const k of [Math.round(N * 0.1), Math.round(N * 0.92)]) {
+  for (const k of [Math.round(N * 0.1), i1]) {
     const pt = pit.pts[k], t = pit.tan[k], nr = pit.nor[k];
     const line = new THREE.Mesh(new THREE.PlaneGeometry(12, 0.5), lineMat.clone());
     line.rotation.set(-Math.PI / 2, 0, Math.atan2(t.x, t.z) + Math.PI / 2);
@@ -76,10 +88,12 @@ export function buildVenue(scene, track, pitb) {
     g.add(post, disc);
   }
   // 维修墙 + 防护网（位于维修通道靠赛道的一侧）
-  const pw = new THREE.Mesh(wall(pit, { off: 6.6, h: 1.25, from: i0, to: i1 }), std('#eef0f2', { roughness: 0.7, side: THREE.DoubleSide }, 0.6));
+  const wallSpan = { off: wallOffset, from: i0, to: i1 };
+  const pw = new THREE.Mesh(wall(pit, { ...wallSpan, h: 1.25 }), std('#eef0f2', { roughness: 0.7, side: THREE.DoubleSide }, 0.6));
+  pw.name = 'sh-pit-wall';
   pw.castShadow = true;
   g.add(pw);
-  g.add(new THREE.Mesh(wall(pit, { off: 6.6, h: 3.4, y: 1.25, from: i0, to: i1 }), new THREE.MeshStandardMaterial({ color: '#b8c0cc', transparent: true, opacity: 0.2, side: THREE.DoubleSide, depthWrite: false })));
+  g.add(new THREE.Mesh(wall(pit, { ...wallSpan, h: 3.4, y: 1.25 }), new THREE.MeshStandardMaterial({ color: '#b8c0cc', transparent: true, opacity: 0.2, side: THREE.DoubleSide, depthWrite: false })));
   // 车队指挥台（沿维修墙一字排开，带遮阳顶）
   // 局部坐标：x 指向维修墙 / 赛道（工程师面朝 +x 坐），z 沿维修通道，y 向上
   const nStand = TEAMS.length;
@@ -137,7 +151,7 @@ export function buildVenue(scene, track, pitb) {
     pit.pts.forEach((pp, j) => { const dd = pp.distanceTo(gpos); if (dd < bd) { bd = dd; idx = j; } });
     const pt = pit.pts[idx], nr = pit.nor[idx], t = pit.tan[idx];
     q.setFromAxisAngle(UP, Math.atan2(t.x, t.z));
-    m4.compose(p.copy(pt).addScaledVector(nr, 5.2), q, s.set(1, 1, 1));
+    m4.compose(p.copy(pt).addScaledVector(nr, wallOffset - 1.4), q, s.set(1, 1, 1));
     pws.setMatrixAt(k, m4); pwr.setMatrixAt(k, m4);
     for (const im of pwExtra) im.setMatrixAt(k, m4);
     standAt.push({ m: m4.clone(), idx });
@@ -335,7 +349,7 @@ export function buildVenue(scene, track, pitb) {
     for (let j = i0; j <= i1; j++) { const dd = pit.pts[j].distanceTo(sp); if (dd < bd) { bd = dd; ic = j; } }
     const cp = pit.pts[ic], cn = pit.nor[ic], ct = pit.tan[ic];
     const clk = new THREE.Group();
-    clk.position.copy(cp).addScaledVector(cn, 6.6).setY(0);
+    clk.position.copy(cp).addScaledVector(cn, wallOffset).setY(0);
     clockPos.copy(clk.position).setY(4.4);
     clk.rotation.y = Math.atan2(ct.x, ct.z) - Math.PI / 2; // 屏面朝向维修通道
     const pole = new THREE.Mesh(new THREE.BoxGeometry(0.16, 2.6, 0.16), steel); pole.position.y = 2.55; clk.add(pole);
@@ -401,10 +415,11 @@ export function buildVenue(scene, track, pitb) {
 
   // ── 维修区出口信号灯：快车道末端（维修墙尽头）一组红 / 绿灯，绿灯亮表示可以出站 ──
   {
-    const k = Math.min(i1 + 2, N - 1);
+    const k = i1;
     const pt = pit.pts[k], t = pit.tan[k], nr = pit.nor[k];
     const pe = new THREE.Group();
-    pe.position.copy(pt).addScaledVector(nr, 6.3).setY(0);
+    pe.name = 'sh-pit-exit';
+    pe.position.copy(pt).addScaledVector(nr, wallOffset - 0.35).setY(0);
     pe.rotation.y = Math.atan2(t.x, t.z) + Math.PI; // 面向驶来的赛车
     const pole = new THREE.Mesh(new THREE.BoxGeometry(0.14, 2.6, 0.14), steel); pole.position.y = 1.3;
     const head = new THREE.Mesh(new THREE.BoxGeometry(0.62, 1.2, 0.3), dark); head.position.y = 3.1;

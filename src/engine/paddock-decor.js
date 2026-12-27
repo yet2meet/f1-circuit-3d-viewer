@@ -924,8 +924,12 @@ export function buildPaddockDecor(
       const n = track.nor[i];
       const t = track.tan[i];
       const hw = track.widthAt ? track.widthAt(i) : 7.5;
-      const sx = p.x + n.x * pitSideSign * (hw + 2.2);
-      const sz = p.z + n.z * pitSideSign * (hw + 2.2);
+      const offset = hw + 2.2;
+      // Require room between the two centre lines. At a merge a box can
+      // otherwise land on the far side of the pit lane, out in the open.
+      if (track.pitDistance(p.x, p.z) < offset + 4) continue;
+      const sx = p.x + n.x * pitSideSign * offset;
+      const sz = p.z + n.z * pitSideSign * offset;
       if (nearStand(sx, sz, 1.5)) continue;
       fireStationPlacements.push({
         x: sx,

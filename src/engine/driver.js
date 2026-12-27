@@ -66,14 +66,14 @@ function paintHelmet(texture, driver) {
 
 // A single close-up rig follows the selected car, or the closest car when
 // exploring on foot. Distant cars keep their cheap instanced helmets.
-export function createDriver(scene) {
+export function createDriver(scene, prepareMaterials) {
   const root = new THREE.Group();
   root.name = 'driver';
   root.visible = false;
   scene.add(root);
   const paint = canvasTex(1024, 512, () => {});
   paint.flipY = false;
-  let wheel, helmet, shell, suit, currentCar;
+  let wheel, helmet, shell, suit, currentCar, paintedDriver;
   let disposed = false;
 
   loadDriver().then(([asset, glove]) => {
@@ -87,6 +87,9 @@ export function createDriver(scene) {
     shell.material = shell.material.clone();
     shell.material.map = paint;
     root.add(body);
+    // The rig arrives after the circuit's precompile. Queue its skinning
+    // programs with the same lighting before the first camera switch.
+    prepareMaterials(root);
   }).catch((error) => {
     console.error('Could not load driver', error);
   });
@@ -118,7 +121,10 @@ export function createDriver(scene) {
       root.position.copy(car.g.position);
       root.quaternion.copy(car.g.quaternion);
       wheel.update(dt, car, anchors.wheelPos, reset);
-      if (reset) paintHelmet(paint, car.driver);
+      if (paintedDriver !== car.driver) {
+        paintHelmet(paint, car.driver);
+        paintedDriver = car.driver;
+      }
       currentCar = car;
       helmet.visible = mode !== 'cockpit';
       helmet.position.fromArray(anchors.helmetPos);

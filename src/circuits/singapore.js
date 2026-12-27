@@ -12,7 +12,7 @@ import { TRACK_POINTS, TRUE_NORTH, TURNS, PIT, VENUE, CENTER, FLYER, PITB, MERLI
 import { buildStartGrid } from '../kits/circuit-kit.js';
 import { buildFlyer, buildMerlion, buildSkyParkDetail, buildSupertrees } from './sg/landmarks.js';
 import { buildEsplanadeRoof, esplanadeFacade } from './sg/esplanade.js';
-import { buildEsplanadeBridge, esplanadeBridgeTreeClearance } from './sg/esplanade-bridge.js';
+import { alignRaceDecks, buildEsplanadeBridge, esplanadeBridgeTreeClearance } from './sg/esplanade-bridge.js';
 import { buildSGPitLane, sgPitEntryEdges, sgPitExitKerbs, SG_GARAGE_SLOTS } from './sg/pitlane.js';
 import { addBayGlints, addRoadFill, buildSingaporeNightDecor } from './sg/night-lighting.js';
 import { buildPitBuilding } from '../kits/pitbuilding.js';
@@ -108,7 +108,7 @@ export default defineCircuit({
     buildSGPitLane(scene, PIT, track, pitb, asphalt, asphaltUV);
     await step(0.55, tr('加载周边道路、水系与建筑', 'Loading roads, water and buildings'));
     const artsFacade = esplanadeFacade();
-    const { deckUndersideAt } = buildOSM(scene, { OSM_BUILDINGS, OSM_AREAS, OSM_LINES }, {
+    const { deckUndersideAt } = buildOSM(scene, { OSM_BUILDINGS, OSM_AREAS, OSM_LINES: alignRaceDecks(OSM_LINES, track) }, {
       treeKeepOut: [...esplanadeBridgeTreeClearance(), MERLION && { c: MERLION.c, r: 17 }].filter(Boolean),
       roadSupportClear: (x, n) => track.distTo(x, -n, 2) > 35,
       domeRoof: buildEsplanadeRoof,

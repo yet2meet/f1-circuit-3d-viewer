@@ -78,20 +78,28 @@ export function buildYasPit(scene, track, map, profile) {
 
   const wallSkip = i => grade(i) < descent || grade(i) > gradeEnd;
   const roofSkip = i => grade(i) < roofFrom || grade(i) > roofTo;
+  const underside = -1.10;
   for (const side of [-1, 1]) {
     const off = side * (HALF_LANE + 0.22);
     const geo = wall(path, { off, y: SURFACE, h: DEPTH + 0.85, skip: wallSkip });
-    // The open ramps have level parapets. The roof remains an opaque structural deck.
+    // Only the ramps have above-ground parapets. Under T1 both walls must
+    // terminate at the ceiling, including the section under the racing line.
     const attr = geo.getAttribute('position');
-    for (let i = 1; i < attr.count; i += 2) attr.setY(i, 0.78);
+    let top = 1;
+    for (let i = 0; i < path.N; i++) {
+      if (wallSkip(i)) continue;
+      attr.setY(top, roofSkip(i) ? 0.78 : underside);
+      top += 2;
+    }
     geo.computeVertexNormals();
-    root.add(new THREE.Mesh(geo, concrete));
+    const sidewall = new THREE.Mesh(geo, concrete);
+    sidewall.name = 'ae-pit-tunnel-wall';
+    root.add(sidewall);
     for (let i = 1; i < path.N; i++) {
       if (wallSkip(i) || wallSkip(i - 1) || !roofSkip(i)) continue;
       batch.beam(concrete, position(i - 1, off, 0).setY(0.77), position(i, off, 0).setY(0.77), 0.30);
     }
   }
-  const underside = -1.10;
   const roof = new THREE.Mesh(ribbon(path, {
     offA: HALF_LANE + 0.28, offB: -HALF_LANE - 0.28,
     heightAt: () => underside, skip: roofSkip,

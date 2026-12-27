@@ -59,6 +59,7 @@ renderer.shadowMap.autoUpdate = false; // 阴影只在视角变化或每隔几�
 renderer.toneMapping = THREE.ACESFilmicToneMapping;
 
 const composer = new EffectComposer(renderer, new THREE.WebGLRenderTarget(4, 4, { type: THREE.HalfFloatType, samples: 2 }));
+composer.setPixelRatio(1); // Use physical drawing-buffer dimensions throughout.
 const renderPass = new RenderPass(null, null);
 composer.addPass(renderPass);
 const bloom = new UnrealBloomPass(new THREE.Vector2(256, 256), 0, 0.55, 0.92);
@@ -68,12 +69,10 @@ composer.addPass(new OutputPass());
 let composerDirty = true;
 function syncComposer() {
   if (!composerDirty || !bloom.enabled) return;
-  const w = innerWidth, h = innerHeight;
+  const w = canvas.width, h = canvas.height;
   if (!w || !h) return;
-  const pr = renderer.getPixelRatio();
-  composer.setPixelRatio(pr);
   composer.setSize(w, h);
-  bloom.setSize(Math.ceil((w * pr) / 2), Math.ceil((h * pr) / 2)); // 泛光用半分辨率
+  bloom.setSize(Math.ceil(w / 2), Math.ceil(h / 2)); // 泛光用半分辨率
   composerDirty = false;
 }
 function renderActive() {
@@ -197,7 +196,6 @@ export async function prepareCircuit(circuit, progress, initialProfile) {
   composerDirty = true;
   if (bloom.enabled) {
     // 夜间赛道提前以小尺寸离屏预热 Bloom 与后期着色器；日间赛道直接跳过，加速启动与切图
-    composer.setPixelRatio(1);
     composer.setSize(320, Math.round(320 / camera.aspect));
     composer.renderToScreen = false;
     try { composer.render(); } finally { composer.renderToScreen = true; composerDirty = true; }
@@ -933,7 +931,17 @@ export function mountCircuit(entry) {
     flyTo(controls.target.clone().add(dir.setLength(len)), controls.target, 0.45);
   }
   // ───────────────────────── 跟车 / 驾驶舱 / 车载 T-Cam / 电视转播视角 ─────────────────────────
-  const driver = createDriver(scene);
+  const driver = createDriver(scene, (root) => {
+    // Night races shade into the linear HDR buffer, which needs a different
+    // program variant from the daytime default framebuffer.
+    const previous = renderer.getRenderTarget();
+    try {
+      if (bloom.enabled) renderer.setRenderTarget(composer.readBuffer);
+      renderer.compile(root, camera, scene);
+    } finally {
+      renderer.setRenderTarget(previous);
+    }
+  });
   const CAM_MODES = ['free', 'chase', 'cockpit', 'tcam', 'tv'];
   let camMode = 'free';
   let camSnap = false;
@@ -1306,8 +1314,7 @@ export function mountCircuit(entry) {
     const cap = dprCap();
     if (perf.dpr === prevCap || perf.dpr > cap) perf.dpr = cap;
     prevCap = cap;
-    renderer.setPixelRatio(perf.dpr);
-    renderer.setSize(w, h, false);
+    renderer.setDrawingBufferSize(w, h, perf.dpr);
     composerDirty = true;
     camera.aspect = w / h;
     const currentFov = camera.fov;
@@ -1333,33 +1340,41 @@ export function mountCircuit(entry) {
   /** 持续掉帧才调整渲染分辨率，避免过弯时因单帧波动反复重设画布。 */
   function governor(dt) {
     if (perf.warmup > 0) { perf.warmup = Math.max(0, perf.warmup - dt); return; }
-    perf.ema = perf.ema * 0.95 + dt * 1000 * 0.05;
+    // Time-based smoothing reacts at a similar rate on 30 and 120 Hz devices.
+    perf.ema += (dt * 1000 - perf.ema) * (1 - Math.exp(-dt / 0.36));
     const racing = camMode !== 'free';
     perf.slow = perf.ema > (racing ? 24 : 34) ? perf.slow + dt : 0;
     perf.fast = perf.ema < (racing ? 17 : 20) ? perf.fast + dt : 0;
-    const cap = dprCap(), floor = Math.min(cap, racing ? 0.75 : 1);
+    const cap = prevCap, floor = Math.min(cap, racing ? 0.75 : 1);
     let next = perf.dpr;
-    if (perf.slow > (racing ? 1.5 : 2.5) && perf.dpr > floor) next = Math.max(floor, Math.round((perf.dpr - 0.25) * 20) / 20);
+    const overloaded = perf.ema > (racing ? 32 : 42);
+    if (perf.slow > (overloaded ? 0.55 : racing ? 1.25 : 2.5) && perf.dpr > floor) {
+      next = Math.max(floor, Math.round((perf.dpr - 0.25) * 20) / 20);
+    }
     if (perf.fast > 3.0 && perf.dpr < cap) next = Math.min(cap, Math.round((perf.dpr + 0.25) * 20) / 20);
     setRenderScale(next);
   }
-  let skip = false, frameId = 0;
+  function isIdle() {
+    return camMode === 'free' && !fly && !camMoved && !pointerButtons &&
+      !weather.transitioning && performance.now() - lastInteraction >= 1500;
+  }
+  let pendingTime = 0, frameId = 0;
   function frame() {
     frameId = requestAnimationFrame(frame);
     const elapsed = clock.getDelta();
     const dt = Math.min(elapsed, 0.05);
-    // 画面静止时降到约 30 帧/秒（赛道上的赛车仍在动），节省一半的显卡开销
-    const busy = camMode !== 'free' || fly || camMoved || weather.transitioning || performance.now() - lastInteraction < 1500;
-    if (busy && !fly) governor(dt);
-    skip = !busy && !skip;
-    if (skip) { perfClock.dt += dt; return; }
-    const step = Math.min(dt + perfClock.dt, 0.05); perfClock.dt = 0;
-    tick(step, elapsed);
+    // Throttle idle cameras by elapsed time, never by skipping alternate
+    // frames on a device that is already running at 30 Hz or slower.
+    const busy = !isIdle();
+    if (busy && !fly && elapsed < 0.25) governor(dt);
+    pendingTime += dt;
+    if (!busy && pendingTime < 1 / 30 - 0.002) return;
+    tick(Math.min(pendingTime, 0.05));
+    pendingTime = 0;
   }
-  const perfClock = { dt: 0 };
-  function tick(dt, visualDt = dt) {
+  function tick(dt) {
     perf.frame++;
-    const ws = weather.step(visualDt);
+    const ws = weather.step(dt);
     if (ws.changed) applyWeatherNow();
     // 先更新赛车物理与变换矩阵，再驱动追尾 / 驾驶舱 / T-Cam / 转播镜头，避免 1 帧相位滞后导致的抖动
     cars.update(dt);
@@ -1379,16 +1394,15 @@ export function mountCircuit(entry) {
       else freeCam();
     }
     const dist = camera.position.distanceTo(controls.target);
-    // 雨雾随镜头距离自适应（只在有雨雾的天气里每帧更新，晴天/黄昏/夜赛不做）
-    if (weather.current.fogFar < (env.baseFog?.far ?? 14000) && Math.abs(dist - (env.fogDist ?? 0)) > 8) {
-      setWeatherFog(env, scene, weather.current, dist);
+    const racing = camMode !== 'free';
+    if (racing !== env.raceFog || (!racing && Math.abs(dist - env.fogDist) > 8)) {
+      setWeatherFog(env, scene, weather.current, dist, racing);
     }
     camMoved = camera.position.distanceToSquared(lastCam) > 1e-4 || controls.target.distanceToSquared(lastTgt) > 1e-4;
     lastCam.copy(camera.position); lastTgt.copy(controls.target);
     // 近裁剪面随镜头距离变化：驾驶舱锁 0.08 m 防止裁剪方向盘与 Halo，近看时 0.3 m，远看时放宽
     const near = camMode === 'cockpit' ? 0.08 : THREE.MathUtils.clamp(Math.min(dist, camera.position.y) * 0.02, 0.3, 30);
     if (Math.abs(camera.near - near) / near > 0.15) { camera.near = near; camera.updateProjectionMatrix(); }
-    const racing = camMode !== 'free';
     const detailedDriver = driver.update(dt, cars, camera, camMode, followIdx);
     cars.cullCars(camera, detailedDriver);
     const shadowMoved = fitShadow(env, controls.target, dist, camera.position, false, racing ? 85 : 0);
@@ -1413,7 +1427,7 @@ export function mountCircuit(entry) {
     built.update?.(dt, camera); // 赛道自己的逐帧更新（上海：卡丁车、车库内部细节）
     renderActive();
     if (!racing) updateLabels();
-    mm.update(controls.target, camera.position);
+    if (camMoved) mm.update(controls.target, camera.position);
 
   }
 
@@ -1493,6 +1507,7 @@ export function mountCircuit(entry) {
   return {
     liftOff,
     pause,
+    isIdle,
     notify: toast,
     reveal({ startup = false, guide = false, recovering = false } = {}) {
       if (startup) setTimeout(() => loadPhotoTextures(renderer), 600);

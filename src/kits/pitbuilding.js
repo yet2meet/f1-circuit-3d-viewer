@@ -72,6 +72,17 @@ function teamSign(team, brand) {
 }
 const UP = new THREE.Vector3(0, 1, 0);
 
+// The last BoxGeometry group faces local -Z, towards the track. Keep the
+// printed face separate and submit all five plain sides in a single draw.
+function signBox(width, height, depth, casing, print) {
+  const geometry = new THREE.BoxGeometry(width, height, depth);
+  const { start, count } = geometry.groups.at(-1);
+  geometry.clearGroups();
+  geometry.addGroup(0, start, 0);
+  geometry.addGroup(start, count, 1);
+  return new THREE.Mesh(geometry, [casing, print]);
+}
+
 /** 批量实例：add(x,y,z, sx,sy,sz, rotY, color) 使用局部坐标 */
 function batch(geo, mat, G) {
   const list = [];
@@ -174,7 +185,7 @@ export function buildPitBuilding(scene, brand = null, cfg) {
     bandTex.repeat.set(Math.max(1, L / 16), 1);
   }
   const bandMat = floodlit(new THREE.MeshStandardMaterial({ map: bandTex, roughness: 0.45 }), 0.8);
-  const band = new THREE.Mesh(box(L, 1.0, 0.25), [concrete, concrete, concrete, concrete, concrete, bandMat]);
+  const band = signBox(L, 1.0, 0.25, concrete, bandMat);
   band.position.set(0, 6.35, -0.15); G.add(band);
   // 二层：围场俱乐部，整面半透反射玻璃 + 室内暖光吊顶灯舱 + 横梃
   const paddockGlass = new THREE.MeshStandardMaterial({
@@ -347,11 +358,8 @@ export function buildPitBuilding(scene, brand = null, cfg) {
     if (teamBay === 0) {
       partition.add(cx - dir * bayW / 2, 2.8, GD / 2, 1, 1, 1);
       // 整队门头名称牌（横跨 3 个开间）
-      const sign = new THREE.Mesh(new THREE.BoxGeometry(bayW * 3 - 0.7, 1.15, 0.14), [
-        concrete, concrete, concrete, concrete,
-        floodlit(new THREE.MeshStandardMaterial({ map: teamSign(team, brand), roughness: 0.45 }), 0.6), concrete,
-      ]);
-      sign.rotation.y = Math.PI;
+      const signMat = floodlit(new THREE.MeshStandardMaterial({ map: teamSign(team, brand), roughness: 0.45 }), 0.6);
+      const sign = signBox(bayW * 3 - 0.7, 1.15, 0.14, concrete, signMat);
       sign.position.set(bayX(k + 1), 5.25, -0.05);
       G.add(sign);
       // 车库背景墙：涂装图形 + 队名（横跨 3 个开间）
@@ -510,7 +518,7 @@ export function buildPitBuilding(scene, brand = null, cfg) {
   });
   const podBgMat = floodlit(new THREE.MeshStandardMaterial({ map: podBgTex, roughness: 0.42, metalness: 0.15 }), 0.75);
   const plat = new THREE.Mesh(box(24, 0.5, 6), white); plat.position.set(0, 7.2, -3.2); plat.castShadow = true;
-  const back = new THREE.Mesh(box(24, 3.0, 0.3), [darkMetal, darkMetal, darkMetal, darkMetal, darkMetal, podBgMat]);
+  const back = signBox(24, 3.0, 0.3, darkMetal, podBgMat);
   back.position.set(0, 8.95, -0.35);
   const prail = new THREE.Mesh(new THREE.PlaneGeometry(24, 1.0), glassRail); prail.position.set(0, 7.95, -6.2);
   podium.add(plat, back, prail);
@@ -541,7 +549,7 @@ export function buildPitBuilding(scene, brand = null, cfg) {
   ];
   steps.forEach(([sx, h, label, accent]) => {
     const faceMat = floodlit(new THREE.MeshStandardMaterial({ map: stepNumTex(label, accent), roughness: 0.4 }), 0.6);
-    const step = new THREE.Mesh(box(2.4, h, 1.8), [white, white, white, white, white, faceMat]);
+    const step = signBox(2.4, h, 1.8, white, faceMat);
     step.position.set(sx, 7.45 + h / 2, -3.6); step.castShadow = true; podium.add(step);
     const trim = new THREE.Mesh(box(2.46, 0.08, 1.86), std(accent, { roughness: 0.3, metalness: 0.75 }, 0.35));
     trim.position.set(sx, 7.45 + h + 0.02, -3.6); podium.add(trim);

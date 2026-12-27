@@ -348,7 +348,6 @@ export function buildGrandstandAtmosphere(
   );
 
   const pickColor = buildPalettePicker(circuitId);
-  const standCrowdMap = new Map();
   const standCrowdData = new Map();
 
   const m4 = new THREE.Matrix4();
@@ -374,51 +373,58 @@ export function buildGrandstandAtmosphere(
     }
     remainingCap -= chosen.length;
 
-    const topMesh = new THREE.InstancedMesh(topGeo, topMat, chosen.length);
-    const bottomMesh = new THREE.InstancedMesh(bottomGeo, bottomMat, chosen.length);
-    const skinMesh = new THREE.InstancedMesh(skinGeo, skinMat, chosen.length);
-    topMesh.castShadow = bottomMesh.castShadow = skinMesh.castShadow = false;
-    topMesh.receiveShadow = bottomMesh.receiveShadow = skinMesh.receiveShadow = true;
+    // Split long stands along their widest axis. Each section gets a tight
+    // bound so a passing camera need not draw all tiers behind the car.
+    const sections = [];
+    const bounds = new THREE.Box3().setFromArray(s.base);
+    const extent = bounds.getSize(new THREE.Vector3());
+    const axis = extent.x > extent.z ? 0 : 2;
+    const count = Math.min(Math.ceil(chosen.length / 1400), Math.ceil(extent.getComponent(axis) / 42));
+    if (count > 1) chosen.sort((a, b) => s.base[3 * a + axis] - s.base[3 * b + axis]);
+    const size = Math.ceil(chosen.length / Math.max(1, count));
+    s.crowdMeshes = [];
+    for (let start = 0; start < chosen.length; start += size) {
+      const seats = chosen.slice(start, start + size);
+      const topMesh = new THREE.InstancedMesh(topGeo, topMat, seats.length);
+      const bottomMesh = new THREE.InstancedMesh(bottomGeo, bottomMat, seats.length);
+      const skinMesh = new THREE.InstancedMesh(skinGeo, skinMat, seats.length);
+      topMesh.castShadow = bottomMesh.castShadow = skinMesh.castShadow = false;
+      topMesh.receiveShadow = bottomMesh.receiveShadow = skinMesh.receiveShadow = true;
 
-    const seatToInstance = new Map();
-    const baseMatrices = new Float32Array(chosen.length * 16);
+      const baseMatrices = new Float32Array(seats.length * 16);
 
-    for (let k = 0; k < chosen.length; k++) {
-      const i = chosen[k];
-      const yaw = s.rot[i] + (rand() - 0.5) * 0.22;
-      q4.setFromAxisAngle(UP, yaw);
-      const sx = 0.92 + rand() * 0.16;
-      const sy = 0.91 + rand() * 0.18;
-      pos.set(s.base[i * 3], s.base[i * 3 + 1], s.base[i * 3 + 2]);
-      m4.compose(pos, q4, scl.set(sx, sy, sx));
-      topMesh.setMatrixAt(k, m4);
-      bottomMesh.setMatrixAt(k, m4);
-      skinMesh.setMatrixAt(k, m4);
-      m4.toArray(baseMatrices, k * 16);
-      seatToInstance.set(i, k);
+      for (let k = 0; k < seats.length; k++) {
+        const i = seats[k];
+        const yaw = s.rot[i] + (rand() - 0.5) * 0.22;
+        q4.setFromAxisAngle(UP, yaw);
+        const sx = 0.92 + rand() * 0.16;
+        const sy = 0.91 + rand() * 0.18;
+        pos.set(s.base[i * 3], s.base[i * 3 + 1], s.base[i * 3 + 2]);
+        m4.compose(pos, q4, scl.set(sx, sy, sx));
+        topMesh.setMatrixAt(k, m4);
+        m4.toArray(baseMatrices, k * 16);
 
-      col.set(pickColor(rand)).offsetHSL((rand() - 0.5) * 0.02, 0, (rand() - 0.5) * 0.06);
-      topMesh.setColorAt(k, col);
+        col.set(pickColor(rand)).offsetHSL((rand() - 0.5) * 0.02, 0, (rand() - 0.5) * 0.06);
+        topMesh.setColorAt(k, col);
 
-      col.set(HUMAN_SKIN_TONES[Math.floor(rand() * HUMAN_SKIN_TONES.length)]).offsetHSL(0, 0, (rand() - 0.5) * 0.04);
-      skinMesh.setColorAt(k, col);
+        col.set(HUMAN_SKIN_TONES[Math.floor(rand() * HUMAN_SKIN_TONES.length)]).offsetHSL(0, 0, (rand() - 0.5) * 0.04);
+        skinMesh.setColorAt(k, col);
+      }
+      bottomMesh.instanceMatrix = skinMesh.instanceMatrix = topMesh.instanceMatrix;
+      if (topMesh.instanceColor) topMesh.instanceColor.needsUpdate = true;
+      if (skinMesh.instanceColor) skinMesh.instanceColor.needsUpdate = true;
+
+      // The instances never leave their seats. Include feet, caps and shader motion
+      // in one conservative bound, even while individual spectators are hidden.
+      topMesh.computeBoundingSphere();
+      topMesh.boundingSphere.radius += 1;
+      bottomMesh.boundingSphere = skinMesh.boundingSphere = topMesh.boundingSphere;
+      scene.add(topMesh, bottomMesh, skinMesh);
+      const trio = [topMesh, bottomMesh, skinMesh];
+      sections.push({ trio, seats, baseMatrices });
+      s.crowdMeshes.push(...trio);
     }
-    topMesh.instanceMatrix.needsUpdate = true;
-    bottomMesh.instanceMatrix.needsUpdate = true;
-    skinMesh.instanceMatrix.needsUpdate = true;
-    if (topMesh.instanceColor) topMesh.instanceColor.needsUpdate = true;
-    if (skinMesh.instanceColor) skinMesh.instanceColor.needsUpdate = true;
-
-    // The instances never leave their seats. Include feet, caps and shader motion
-    // in one conservative bound, even while individual spectators are hidden.
-    topMesh.computeBoundingSphere();
-    topMesh.boundingSphere.radius += 1;
-    bottomMesh.boundingSphere = skinMesh.boundingSphere = topMesh.boundingSphere;
-    scene.add(topMesh, bottomMesh, skinMesh);
-    const trio = [topMesh, bottomMesh, skinMesh];
-    s.crowdMeshes = trio;
-    standCrowdMap.set(s, trio);
-    standCrowdData.set(s, { topMesh, bottomMesh, skinMesh, chosen, seatToInstance, baseMatrices });
+    standCrowdData.set(s, sections);
   }
 
   const bannerGroup = createBannerGroup(stands, circuitId);
@@ -431,31 +437,25 @@ export function buildGrandstandAtmosphere(
   let hiddenStand = null;
   const lodHidden = new Set();
   const baseLodDist = mobile ? 280 : 460;
-  let hiddenSeatState = null;
+  const hiddenFans = [];
   let trackView = false;
 
   function applyVisibility() {
-    for (const [s, pair] of standCrowdMap) {
+    for (const s of standCrowdData.keys()) {
       const show = isVisible && s !== hiddenStand && !lodHidden.has(s);
-      for (const m of pair) m.visible = show;
+      for (const m of s.crowdMeshes) m.visible = show;
     }
     bannerGroup.visible = isVisible;
     fanZoneGroup.visible = isVisible;
   }
 
   function restoreHiddenSeatInstances() {
-    if (!hiddenSeatState) return;
-    const { entry, indices } = hiddenSeatState;
-    for (const k of indices) {
-      m4.fromArray(entry.baseMatrices, k * 16);
-      entry.topMesh.setMatrixAt(k, m4);
-      entry.bottomMesh.setMatrixAt(k, m4);
-      entry.skinMesh.setMatrixAt(k, m4);
+    for (const { section, k } of hiddenFans) {
+      const mesh = section.trio[0];
+      mesh.setMatrixAt(k, m4.fromArray(section.baseMatrices, k * 16));
+      mesh.instanceMatrix.needsUpdate = true;
     }
-    entry.topMesh.instanceMatrix.needsUpdate = true;
-    entry.bottomMesh.instanceMatrix.needsUpdate = true;
-    entry.skinMesh.instanceMatrix.needsUpdate = true;
-    hiddenSeatState = null;
+    hiddenFans.length = 0;
   }
 
   return {
@@ -474,8 +474,8 @@ export function buildGrandstandAtmosphere(
     syncSeatView(stand, seatIdx) {
       restoreHiddenSeatInstances();
       if (!stand || seatIdx == null) return;
-      const entry = standCrowdData.get(stand);
-      if (!entry || !stand.base || !stand.rot) return;
+      const sections = standCrowdData.get(stand);
+      if (!sections || !stand.base || !stand.rot) return;
       if (seatIdx < 0 || seatIdx * 3 + 2 >= stand.base.length) return;
 
       const sx = stand.base[seatIdx * 3];
@@ -484,48 +484,36 @@ export function buildGrandstandAtmosphere(
       // Spectators face local -Z in humanGeometries('sitFan').
       const fx = -Math.sin(yaw);
       const fz = -Math.cos(yaw);
-      const hidden = [];
-
-      const selfK = entry.seatToInstance.get(seatIdx);
-      if (selfK !== undefined) hidden.push(selfK);
-
-      for (let k = 0; k < entry.chosen.length; k++) {
-        const i = entry.chosen[k];
-        if (i === seatIdx) continue;
-        const dx = stand.base[i * 3] - sx;
-        const dz = stand.base[i * 3 + 2] - sz;
-        const d2 = dx * dx + dz * dz;
-        if (d2 > 1.25 * 1.25) continue;
-        const along = dx * fx + dz * fz;
-        if (along >= -0.05 && along <= 1.25) {
-          hidden.push(k);
+      for (const section of sections) {
+        const mesh = section.trio[0]; // All three layers share one transform buffer.
+        for (let k = 0; k < section.seats.length; k++) {
+          const i = section.seats[k];
+          const dx = stand.base[i * 3] - sx;
+          const dz = stand.base[i * 3 + 2] - sz;
+          if (dx * dx + dz * dz > 1.25 * 1.25) continue;
+          const along = dx * fx + dz * fz;
+          if (along < -0.05 || along > 1.25) continue;
+          hiddenFans.push({ section, k });
+          mesh.setMatrixAt(k, zeroM4);
+          mesh.instanceMatrix.needsUpdate = true;
         }
       }
-
-      if (!hidden.length) return;
-      for (const k of hidden) {
-        entry.topMesh.setMatrixAt(k, zeroM4);
-        entry.bottomMesh.setMatrixAt(k, zeroM4);
-        entry.skinMesh.setMatrixAt(k, zeroM4);
-      }
-      entry.topMesh.instanceMatrix.needsUpdate = true;
-      entry.bottomMesh.instanceMatrix.needsUpdate = true;
-      entry.skinMesh.instanceMatrix.needsUpdate = true;
-      hiddenSeatState = { stand, entry, indices: hidden };
     },
     updateLOD(camera, activeStand, racing) {
       if (trackView !== racing) {
         trackView = racing;
         const geometry = humanGeometries(racing ? 'trackFan' : 'sitFan');
-        for (const [shirt, pants, face] of standCrowdMap.values()) {
-          shirt.geometry = geometry.top;
-          pants.geometry = geometry.bottom;
-          face.geometry = geometry.skin;
+        for (const sections of standCrowdData.values()) {
+          for (const { trio: [shirt, pants, face] } of sections) {
+            shirt.geometry = geometry.top;
+            pants.geometry = geometry.bottom;
+            face.geometry = geometry.skin;
+          }
         }
       }
       const camPos = camera.position;
       let changed = false;
-      for (const s of standCrowdMap.keys()) {
+      for (const s of standCrowdData.keys()) {
         const maxDist = baseLodDist + (s.L || 60) * 0.45;
         const shouldHide = (racing || s !== activeStand) && camPos.distanceTo(s.center) > maxDist;
         const wasHidden = lodHidden.has(s);
