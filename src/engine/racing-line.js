@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 
-export const MAX_LANE_OFFSET = 3.2;
+export const MAX_LANE_OFFSET = 3.6;
 
 // Sample one closed line for the cars, braking model and tyre deposits.
 export function createRacingLine(track) {
@@ -41,8 +41,14 @@ export function createRacingLine(track) {
     const lim = Math.min(3.8, maxByWidth, maxByRadius);
     safeOff[m] = THREE.MathUtils.clamp(kS[m] * 420, -lim, lim);
   }
-  const off = blur(safeOff, 20);
-  const laneK = blur(kS.map((k) => 1 - Math.min(1, Math.abs(k) * 180)), 20);
+  // Open the entry and exit on the outside of a bend. Blend the two
+  // shoulders through linked bends so the line never jumps across a chicane.
+  const apex = blur(safeOff, 14);
+  const off = new Float32Array(M);
+  const reach = Math.round(44 / step);
+  for (let m = 0; m < M; m++) {
+    off[m] = apex[m] - 0.34 * (apex[(m + reach) % M] + apex[(m - reach + M) % M]);
+  }
   const rx = new Float32Array(M), rz = new Float32Array(M), lx = new Float32Array(M), lz = new Float32Array(M);
   for (let m = 0; m < M; m++) { rx[m] = cx[m] + nx[m] * off[m]; rz[m] = cz[m] + nz[m] * off[m]; }
   // 平滑行车线与高程，消除过弯折角和坡顶/坡底分段线性抖动
@@ -59,7 +65,7 @@ export function createRacingLine(track) {
   const posY = blur(cy, 4, 2);
   const elevY = blur(cy, 8, 3);
   const tx = new Float32Array(M), ty = new Float32Array(M), tz = new Float32Array(M);
-  const yawArr = new Float32Array(M);
+  const yawArr = new Float32Array(M), arc = new Float32Array(M);
   for (let m = 0; m < M; m++) {
     const a = (m - 4 + M) % M, b = (m + 4) % M;
     const dx = sx[b] - sx[a], dz = sz[b] - sz[a];
@@ -67,6 +73,7 @@ export function createRacingLine(track) {
     const a2 = (m - 6 + M) % M, b2 = (m + 6) % M;
     const dy = (elevY[b2] - elevY[a2]) * (2 / 3);
     const L3 = Math.hypot(dx, dy, dz) || 1;
+    arc[m] = Math.max(0.35, L3 / (8 * step));
     tx[m] = dx / L3; ty[m] = dy / L3; tz[m] = dz / L3;
     lx[m] = -dz / Lh; lz[m] = dx / Lh;
     yawArr[m] = Math.atan2(tx[m], tz[m]);
@@ -76,9 +83,16 @@ export function createRacingLine(track) {
   for (let m = 0; m < M; m++) {
     const a = (m - 6 + M) % M, b = (m + 6) % M;
     const dYaw = Math.atan2(Math.sin(yawArr[b] - yawArr[a]), Math.cos(yawArr[b] - yawArr[a]));
-    kSigned[m] = dYaw / (12 * step);
+    kSigned[m] = dYaw / (12 * step * arc[m]);
   }
   const kSignedS = blur(kSigned, 6, 2);
+  // Fraction of the road available on the positive-normal side. Share
+  // the width across both drivers as the racing line moves towards an apex.
+  const share = blur(off.map((v, i) => 0.5 - 0.5 * THREE.MathUtils.clamp(v / Math.max(1, hwArr[i] - 2.6), -1, 1)), 12, 2);
+  for (let m = 0; m < M; m++) {
+    const room = hwArr[m] - 1.45;
+    share[m] = THREE.MathUtils.clamp(share[m], 1 - (room + off[m]) / MAX_LANE_OFFSET, (room - off[m]) / MAX_LANE_OFFSET);
+  }
   if (lx[0] * nx[0] + lz[0] * nz[0] < 0) for (let m = 0; m < M; m++) { lx[m] = -lx[m]; lz[m] = -lz[m]; }
 
   const cr = (arr, m0, m1, m2, m3, t) => {
@@ -90,14 +104,13 @@ export function createRacingLine(track) {
       (-arr[m0] + 3 * arr[m1] - 3 * arr[m2] + arr[m3]) * t3
     );
   };
-  const sample = (s, lane, out, dir) => {
+  const sample = (s, lane, out, dir, lateralSpeed = 0, speed = 0) => {
     const f = (((s % track.total) + track.total) % track.total) / step;
     const m1 = Math.floor(f) % M, m0 = (m1 - 1 + M) % M, m2 = (m1 + 1) % M, m3 = (m1 + 2) % M, t = f - Math.floor(f);
     const hwM = hwArr[m1] + (hwArr[m2] - hwArr[m1]) * t;
     const baseOff = off[m1] + (off[m2] - off[m1]) * t;
-    const rawL = lane * (laneK[m1] + (laneK[m2] - laneK[m1]) * t);
     const maxLat = Math.max(0.25, hwM - 1.45);
-    const clampedTotal = THREE.MathUtils.clamp(baseOff + rawL, -maxLat, maxLat);
+    const clampedTotal = THREE.MathUtils.clamp(baseOff + lane, -maxLat, maxLat);
     const L = clampedTotal - baseOff;
     out.set(
       cr(sx, m0, m1, m2, m3, t) + cr(lx, m0, m1, m2, m3, t) * L,
@@ -105,6 +118,12 @@ export function createRacingLine(track) {
       cr(sz, m0, m1, m2, m3, t) + cr(lz, m0, m1, m2, m3, t) * L,
     );
     dir.set(cr(tx, m0, m1, m2, m3, t), cr(ty, m0, m1, m2, m3, t), cr(tz, m0, m1, m2, m3, t)).normalize();
+    if (lateralSpeed) {
+      const slope = lateralSpeed / Math.max(speed, 1);
+      dir.x += slope * cr(lx, m0, m1, m2, m3, t);
+      dir.z += slope * cr(lz, m0, m1, m2, m3, t);
+      dir.normalize();
+    }
   };
   const linearAt = (s, values) => {
     const f = (((s % track.total) + track.total) % track.total) / step;
@@ -114,6 +133,9 @@ export function createRacingLine(track) {
 
   return {
     sample,
+    arcAt: s => linearAt(s, arc),
+    leftShareAt: s => linearAt(s, share),
+    roomAt: (s, side) => linearAt(s, hwArr) - 1.45 - side * linearAt(s, off),
     offsetAt: s => linearAt(s, off),
     curvatureAt: s => linearAt(s, kS),
     steeringAt: s => linearAt(s, kSignedS),

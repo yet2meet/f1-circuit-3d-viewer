@@ -96,7 +96,9 @@ function drawTrackMap(ctx, track, carsList, mx, my, mw, mh) {
 
 function drawBoard(ctx, cw, ch, title, carsList, track, elapsedSec) {
   const w = 512, h = 288;
-  const trackTotal = track?.total || 1;
+  // Keep the roster stable for driver selection, even across the lap seam.
+  const ordered = carsList?.slice().sort((a, b) => b.s - a.s);
+  const leader = ordered?.[0];
   ctx.save();
   ctx.scale(cw / w, ch / h);
   ctx.fillStyle = '#090c12';
@@ -121,15 +123,13 @@ function drawBoard(ctx, cw, ch, title, carsList, track, elapsedSec) {
   const ss = String(Math.floor(elapsedSec % 60)).padStart(2, '0');
   ctx.font = '700 14px ui-monospace, monospace';
   ctx.textAlign = 'right';
-  ctx.fillText(`LAP ${Math.floor(elapsedSec / 85) + 1}  ·  ${mm}:${ss}`, w - 12, 19);
+  ctx.fillText(`LAP ${leader?.lap ?? 1}  ·  ${mm}:${ss}`, w - 12, 19);
 
   // 右侧迷你赛道地图（占右侧 150px）
   const tableW = 344;
   drawTrackMap(ctx, track, carsList, tableW + 10, 44, w - tableW - 18, h - 54);
 
-  if (!carsList?.length) { ctx.restore(); return; }
-  const ordered = [...carsList].sort((a, b) => (b.s % trackTotal) - (a.s % trackTotal));
-  const leadS = ordered[0].s % trackTotal;
+  if (!leader) { ctx.restore(); return; }
   const rows = Math.min(10, ordered.length);
   const rowH = (h - 50) / 10;
 
@@ -189,9 +189,7 @@ function drawBoard(ctx, cw, ch, title, carsList, track, elapsedSec) {
 
     // DRS 激活绿标（模拟高速且紧随前车）
     const kmh = Math.round((car.v || 60) * 3.6);
-    const ds = (leadS - (car.s % trackTotal) + trackTotal) % trackTotal;
-    const drsOn = Boolean(car.drs || (i > 0 && kmh > 250 && ds < 90));
-    if (drsOn) {
+    if (car.drs) {
       ctx.fillStyle = '#16a34a';
       ctx.fillRect(112, y + 4.5, 30, rowH - 11.5);
       ctx.fillStyle = '#ffffff';
@@ -207,7 +205,7 @@ function drawBoard(ctx, cw, ch, title, carsList, track, elapsedSec) {
     ctx.fillText(`${kmh} KM/H`, 228, y + (rowH - 2.5) * 0.52);
 
     // 间隔
-    const gap = i === 0 ? 'LEADER' : `+${(ds / 72).toFixed(2)}s`;
+    const gap = i === 0 ? 'LEADER' : `+${Math.round(leader.s - car.s)}m`;
     ctx.fillStyle = i === 0 ? '#fbbf24' : '#e5e7eb';
     ctx.font = '700 11px ui-monospace, monospace';
     ctx.fillText(gap, tableW - 6, y + (rowH - 2.5) * 0.52);

@@ -261,7 +261,7 @@ export function createCockpitWheel(scene, gloveModel) {
       rigRoot.position.set(wp[0], wp[1] + 0.01, wp[2] - 0.03);
 
       // Realistic steering wheel rotation: left turn (+steer) -> CCW (-Z), right turn (-steer) -> CW (+Z)
-      const targetAngle = THREE.MathUtils.clamp(-(car.steer || 0) * 3.8, -1.95, 1.95);
+      const targetAngle = THREE.MathUtils.clamp(-(car.steer || 0) * 12, -1.95, 1.95);
       const damp = reset ? 1 : 1 - Math.exp(-dt * 18);
       curWheelAngle += (targetAngle - curWheelAngle) * damp;
       const vibe = Math.sin(clockT * 48) * 0.0028;

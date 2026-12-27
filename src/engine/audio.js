@@ -1,15 +1,8 @@
 import * as THREE from 'three';
+import { GEAR_SPEEDS } from './race-pace.js';
 
 const _toCar = new THREE.Vector3();
 const _camRight = new THREE.Vector3();
-const GEARS = [0, 26, 36, 47, 58, 69, 80, 92, 112];
-
-function gearFor(v) {
-  for (let g = 1; g < GEARS.length - 1; g++) {
-    if (v < GEARS[g]) return g;
-  }
-  return GEARS.length - 1;
-}
 
 /**
  * 真实赛车引擎采样循环 + 8 档序列式换挡、多普勒频移、左右立体声飞掠、空气低通与防爆音压限器：
@@ -292,8 +285,8 @@ export function createEngineAudio() {
         }
 
         const c = entry.c;
-        const g = gearFor(c.v);
-        const lo = GEARS[g - 1], hi = GEARS[g];
+        const g = c.gear;
+        const lo = GEAR_SPEEDS[g - 1], hi = GEAR_SPEEDS[g];
         const ratio = THREE.MathUtils.clamp((c.v - lo) / Math.max(1, hi - lo), 0, 1);
 
         if (v.carRef !== c) {

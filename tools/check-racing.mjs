@@ -5,6 +5,8 @@ import { loadF1CarGLB } from '../src/engine/f1car-glb.js';
 import { createDistantCars } from '../src/engine/car-lod.js';
 import { makePath } from '../src/engine/util.js';
 import { createRacingLine } from '../src/engine/racing-line.js';
+import { createRaceTraffic } from '../src/engine/race-traffic.js';
+import { createRacePace, selectGear } from '../src/engine/race-pace.js';
 
 // Three's file loader emits progress events even for a local data URL.
 globalThis.ProgressEvent ??= class extends Event {};
@@ -49,3 +51,39 @@ for (let s = -20; s < track.total; s += 0.25) {
   assert.ok(pos.distanceTo(next) < 1e-5);
 }
 console.log('Racing line: corner clearance and lap continuity verified');
+
+// On a broad oval, start on opposite sides of lap zero. The trailing
+// car must leave the slipstream, clear the rival and only then come back.
+const loop = makePath(Array.from({ length: 800 }, (_, i) => {
+  const angle = i * Math.PI / 400;
+  return new THREE.Vector3(500 * Math.sin(angle), 0, 500 * Math.cos(angle));
+}), true);
+loop.curv = new Float32Array(loop.N).fill(1 / 500);
+loop.widthAt = () => 6.5;
+loop.racingLine = createRacingLine(loop);
+const pace = createRacePace(loop);
+assert.ok(pace.speedAt(0, 1) < pace.speedAt(0, 0));
+assert.equal(selectGear(86 / 3.6, 1), 2);
+assert.equal(selectGear(84 / 3.6, 2), 2);
+assert.equal(selectGear(70 / 3.6, 2), 1);
+
+for (const fps of [20, 60, 120]) {
+  const attacker = { s: loop.total - 15, team: { pace: 1.03 } };
+  const rival = { s: loop.total + 5, team: { pace: 0.98 } };
+  const advance = createRaceTraffic(loop, [attacker, rival]);
+  let alongside = false;
+  for (let frame = 0; frame < 12 * fps; frame++) {
+    const before = attacker.v;
+    advance(1 / fps, 0);
+    assert.ok(Math.abs(attacker.v - before) * fps < 60);
+    if (Math.abs(attacker.s - rival.s) < 5.6) {
+      alongside = true;
+      assert.ok(Math.abs(attacker.lane - rival.lane) > 2.1);
+    }
+  }
+  assert.ok(alongside && attacker.s > rival.s + 6);
+  assert.equal(attacker.lap, 2);
+  assert.equal(attacker.overtakes, 1);
+  assert.ok(Math.abs(attacker.lane) < 0.01 && Math.abs(rival.lane) < 0.01);
+}
+console.log('Traffic: wet pace, shifts and complete passes across lap zero verified');

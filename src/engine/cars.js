@@ -2,7 +2,8 @@ import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { f1CarGeometry, carMaterials, carShadowTex, buildLiveryAtlas, carbonTexture } from './f1car.js';
 import { createDistantCars } from './car-lod.js';
-import { MAX_LANE_OFFSET } from './racing-line.js';
+import { selectGear } from './race-pace.js';
+import { createRaceTraffic, placeField } from './race-traffic.js';
 import { loadF1CarGLB } from './f1car-glb.js';
 import { createGLBLiveryMaterials } from './f1car-livery.js';
 import { TEAMS } from './teams.js';
@@ -218,18 +219,10 @@ export function buildCars(scene, track, teams = TEAMS, brand = null) {
     const t = roster[i];
     const dIdx = Math.floor(i / teams.length);
     const driver = t.drivers?.[dIdx] || { num: i + 1, code: t.name.slice(0, 3).toUpperCase(), helmet: ['#f4f4f4', t.color, '#111111'] };
-    const lane0 = (((i * 13) % 7) - 3) * 0.65;
     cars.push({
       g: new THREE.Object3D(),
-      s: track.total * (i / n) + ((i * 53) % 41) - 20,
-      lane: lane0,
-      baseLane: lane0,
-      targetLane: lane0,
-      v: 72 * (t.pace ?? 1),
-      braking: 0,
-      drs: false,
       drsAngle: 0,
-      gear: 6,
+      gear: 1,
       steer: 0,
       wheelSpin: Math.random() * Math.PI * 2,
       pos: new THREE.Vector3(),
@@ -240,13 +233,14 @@ export function buildCars(scene, track, teams = TEAMS, brand = null) {
       pitch: 0,
       suspPitch: 0,
       roll: 0,
-      lap: 1,
       compound: dryCodes[i],
       gForce: 0,
     });
   }
 
-  const { sample, curvatureAt, steeringAt } = track.racingLine;
+  placeField(cars, track);
+  const advance = createRaceTraffic(track, cars, WEATHER.wet.value);
+  const { sample, steeringAt } = track.racingLine;
   const p = new THREE.Vector3(), fwd = new THREE.Vector3();
   const rearObj = new THREE.Object3D(), brakeObj = new THREE.Object3D(), sparkObj = new THREE.Object3D(), shadowObj = new THREE.Object3D();
   const brakeLocal = new THREE.Vector3(), sparkVel = new THREE.Vector3();
@@ -469,18 +463,6 @@ export function buildCars(scene, track, teams = TEAMS, brand = null) {
     window.__f1CarGLB = { loaded: false, error: String(err) };
   });
 
-  const gearFromSpeed = (v) => {
-    const kmh = v * 3.6;
-    if (kmh < 85) return 1;
-    if (kmh < 125) return 2;
-    if (kmh < 165) return 3;
-    if (kmh < 205) return 4;
-    if (kmh < 245) return 5;
-    if (kmh < 280) return 6;
-    if (kmh < 312) return 7;
-    return 8;
-  };
-
   return {
     list: cars,
     cullCars,
@@ -515,57 +497,22 @@ export function buildCars(scene, track, teams = TEAMS, brand = null) {
       if (wet > 0.15) ensureSpray();
       if (sprayMesh && (wet > 0.15 || sprayActive)) sprayMesh.visible = true;
 
+      advance(stepDt, wet);
+      const damp = rate => 1 - Math.exp(-stepDt * rate);
       for (let i = 0; i < cars.length; i++) {
         const c = cars[i];
-        const pace = c.team.pace ?? 1;
-
-        // 目标速度：看前方 32 m 内最急弯道，结合车队速度系数与雨天抓地衰减
-        let kMax = 0;
-        for (let d = 0; d <= 32; d += 8) kMax = Math.max(kMax, Math.abs(curvatureAt(c.s + d)));
-        const vBase = THREE.MathUtils.lerp(95 - wet * 11, 37 - wet * 7, Math.pow(Math.min(1, kMax / 0.011), 0.72));
-        const vTarget = vBase * pace;
-
-        // 直道动态超车变线（前方 30 m 内有慢车时切向更宽阔一侧）
-        let overtakeTarget = c.baseLane;
-        if (kMax < 0.004) {
-          for (let j = 0; j < cars.length; j++) {
-            if (j === i) continue;
-            const o = cars[j];
-            const ds = ((o.s - c.s) % track.total + track.total) % track.total;
-            if (ds > 2 && ds < 30 && Math.abs(o.lane - c.lane) < 1.65 && (c.v > o.v - 0.5 || (o.team.pace ?? 1) < pace)) {
-              const side = o.lane > 0 ? -1 : 1;
-              overtakeTarget = THREE.MathUtils.clamp(o.lane + side * 2.25, -MAX_LANE_OFFSET, MAX_LANE_OFFSET);
-              break;
-            }
-          }
-        }
-        const damp = (rate) => 1 - Math.exp(-stepDt * rate);
-        c.targetLane = overtakeTarget;
-        c.lane += (c.targetLane - c.lane) * damp(1.8);
-
-        c.v += (vTarget - c.v) * damp(vTarget < c.v ? 3.8 : 2.2);
-        c.braking = THREE.MathUtils.clamp((c.v - vTarget) / 28, 0, 1);
-        c.gear = gearFromSpeed(c.v);
-
-        const prevS = c.s;
-        c.s += c.v * stepDt;
-        if (Math.floor(c.s / track.total) > Math.floor(prevS / track.total)) {
-          c.lap += 1;
-        }
-
-        // DRS 状态：直道高速干燥路段自动打开
-        const drsOpen = kMax < 0.0022 && c.v > 76 && wet < 0.25;
-        c.drs = drsOpen;
-        const drsTarget = drsOpen ? 0.46 : 0;
+        c.gear = selectGear(c.v, c.gear);
+        const drsTarget = c.drs ? 0.46 : 0;
         c.drsAngle += (drsTarget - c.drsAngle) * damp(10);
 
-        sample(c.s, c.lane, p, fwd);
-        const signedCurv = steeringAt(c.s);
+        sample(c.s, c.lane, p, fwd, c.lateralSpeed, c.v);
+        const k = steeringAt(c.s);
+        const signedCurv = k / (1 - k * c.lane) + c.lateralAccel / Math.max(c.v * c.v, 1);
         const gLat = (c.v * c.v * signedCurv) / 9.81;
         c.gForce = Math.min(6.5, Math.abs(gLat));
 
         // 转向角与车轮滚动角
-        const targetSteer = THREE.MathUtils.clamp(signedCurv * 28, -0.34, 0.34);
+        const targetSteer = THREE.MathUtils.clamp(Math.atan(3.5 * signedCurv), -0.45, 0.45);
         c.steer += (targetSteer - c.steer) * damp(12);
         c.wheelSpin += (c.v / wheelRadius) * stepDt;
 

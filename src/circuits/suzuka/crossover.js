@@ -86,7 +86,9 @@ export function buildCrossover(scene, track, trackAt, bridge) {
       const p = edge(first), q = edge(last), k = ramp.length / 3;
       ramp.push(p.x, 0, p.z, p.x, p.y + 0.16, p.z, q.x, 0, q.z, q.x, q.y + 0.16, q.z);
       faces.push(k, k + 2, k + 1, k + 1, k + 2, k + 3);
-      const guard = ({ p, n, w }) => p.clone().addScaledVector(n, (w - 0.36) * side).add(new THREE.Vector3(0, 1.36, 0));
+      // Keep the post on the ramp lip, outside the painted line and the
+      // front-wing sweep as cars turn off the bridge.
+      const guard = ({ p, n, w }) => p.clone().addScaledVector(n, (w - 0.1) * side).add(new THREE.Vector3(0, 1.36, 0));
       const top = guard(last);
       batch.beam(rail, guard(first), top, 0.09);
       if (i % 2 === 0) batch.beam(rail, top.clone().setY(q.y + 0.16), top, 0.065);

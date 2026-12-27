@@ -4,6 +4,7 @@ import { fileURLToPath } from 'node:url';
 import * as THREE from 'three';
 import { createServer } from 'vite';
 import { MAX_LANE_OFFSET } from '../src/engine/racing-line.js';
+import { checkTraffic } from './race-traffic-check.mjs';
 
 // Headless geometry audit. No GPU, production render loop or collision code required.
 const root = fileURLToPath(new URL('../', import.meta.url));
@@ -98,12 +99,13 @@ function obstacles(scene, track) {
   return hits;
 }
 
-const vite = await createServer({ root, configFile: false, server: { middlewareMode: true }, appType: 'custom' });
+const vite = await createServer({ root, configFile: false, server: { middlewareMode: true, hmr: false }, appType: 'custom' });
 try {
   const { CIRCUITS } = await vite.ssrLoadModule('/src/circuits/index.js');
   const { buildTrackside } = await vite.ssrLoadModule('/src/engine/trackside.js');
   const { buildPaddockDecor } = await vite.ssrLoadModule('/src/engine/paddock-decor.js');
-  const requested = process.argv.slice(2);
+  const stress = process.argv.includes('--stress');
+  const requested = process.argv.slice(2).filter(arg => arg !== '--stress');
   const circuits = requested.length ? CIRCUITS.filter(c => requested.includes(c.id)) : CIRCUITS;
   assert.equal(circuits.length, requested.length || CIRCUITS.length, 'Unknown or repeated circuit ID');
   const failures = [];
@@ -117,6 +119,11 @@ try {
     const hits = obstacles(scene, track);
     if (hits.length) failures.push({ id: circuit.id, hits });
     console.log(circuit.id, Math.ceil(track.total), 'samples,', hits.length, 'obstructions');
+    for (const [wet, fps] of stress ? [[0, 60], [0, 30], [0.55, 30], [1, 20]] : [[0, 30]]) {
+      const passes = checkTraffic(track, wet, fps, stress ? 900 : 180);
+      console.log(circuit.id, wet, fps, passes, 'completed passes');
+      if (!wet) assert.ok(passes > 0, `No passes in dry conditions at ${circuit.id}`);
+    }
   }
   assert.deepEqual(failures, []);
 } finally {
